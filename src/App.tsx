@@ -24,6 +24,8 @@ import { klientenSicher, mapsUrl } from './klienten';
 import { bundleAus, maInArbeit, neustartVormerken, reiterMerken, reiterNachNeustart, sitzungsSpeicher } from './version';
 // Reiter „Abwesenheit“: Urlaub (ohne Feiertage) oder Krank melden – Texte und Prüfungen.
 import { ABWESENHEIT_ARTEN, artVon, statusText, statusFarbe, tageText, vorschauText, eingabeFehler, heuteLokal, type AbwesenheitArt } from './abwesenheit';
+// Besuchs-Planer der Klienten-App: Anfrage des Büros annehmen oder ändern, abgesagte Termine ohne Knöpfe.
+import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero } from './termine';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
 const START_ZIEL: PushZiel | null = typeof window !== 'undefined' ? zielAusAdresse(window.location.search) : null;
@@ -1200,6 +1202,12 @@ export default function App() {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: token, typ: 'Termin_bestatigen', recordId: recordId }),
         });
+        if (res.status === 409) { // inzwischen vom Büro abgesagt (api/service-submit.js): verständlich melden, neu laden
+            setConfirmedTermine(prev => prev.filter(id => id !== recordId));
+            alert('Dieser Termin wurde inzwischen abgesagt.');
+            fetchData(true);
+            return;
+        }
         if (!res.ok) {
             const text = await res.text().catch(() => '');
             throw new Error(`Server antwortete mit ${res.status}: ${text}`);
@@ -1224,6 +1232,13 @@ export default function App() {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: token, typ: 'Terminverschiebung', recordId: recordId, nachricht: nachricht }),
         });
+        if (res.status === 409) { // inzwischen vom Büro abgesagt (api/service-submit.js): verständlich melden, neu laden
+            setPendingChanges(prev => prev.filter(id => id !== recordId));
+            alert('Dieser Termin wurde inzwischen abgesagt.');
+            fetchData(true);
+            setIsSending(false);
+            return;
+        }
         if (!res.ok) {
             const text = await res.text().catch(() => '');
             throw new Error(`Server antwortete mit ${res.status}: ${text}`);
@@ -2850,21 +2865,10 @@ export default function App() {
   const today = new Date();
   today.setHours(0,0,0,0);
   
-  const upcomingBesuche = besuche.filter(b => {
-      const status = getValue(b, 'Status');
-      const zeitVal = getValue(b, 'Uhrzeit'); 
-      if (status === 'Anfrage' || status === 'Änderungswunsch') return true;
-      if (!zeitVal) return false;
-      return new Date(zeitVal) >= today;
-  });
-
-  const pastBesuche = besuche.filter(b => {
-      const status = getValue(b, 'Status');
-      const zeitVal = getValue(b, 'Uhrzeit'); 
-      if (status === 'Anfrage' || status === 'Änderungswunsch') return false; 
-      if (!zeitVal) return false;
-      return new Date(zeitVal) < today;
-  });
+  // Anstehend/vergangen (src/termine.ts): Was auf das Büro wartet (Änderungswunsch, alter Wunschtermin), steht
+  // immer oben; jeder andere Termin - auch eine Anfrage des Büros - nach seinem Datum.
+  const upcomingBesuche = besuche.filter((b) => terminAnstehend(b, today));
+  const pastBesuche = besuche.filter((b) => terminVergangen(b, today));
 
   // Erstes Laden nach dem Öffnen: klarer Hinweis statt einer leer wirkenden Startseite
   // (sonst stünde kurz „Keine Aufgaben aktuell." und ein leerer Name da).
@@ -3031,6 +3035,9 @@ export default function App() {
             const isProposed = !getValue(b, 'Uhrzeit') && proposed;
             const isHighlighted = highlightedIds.includes(b.id);
             const endzeit = getValue(b, 'Uhrzeit') ? getEndzeit(b) : '';
+            // Karte (src/termine.ts): Anfrage des Büros oder „Geplant“ -> Knöpfe; Änderungswunsch -> warten;
+            // abgesagt -> nur der Hinweis (sonst setzte „Termin ok“ den Termin wieder auf „Bestätigt“).
+            const karte = terminKarte(b, { bestaetigt: confirmedTermine.includes(b.id), geaendert: pendingChanges.includes(b.id) });
 
             return (
               <div key={b.id} className={`bg-white rounded-[2rem] shadow-sm border text-left overflow-hidden transition-all duration-700 ${isHighlighted ? 'border-[#b5a48b] ring-4 ring-[#b5a48b] ring-opacity-30 bg-[#FFFBEB] scale-105' : 'border-gray-100'}`}>
@@ -3046,9 +3053,11 @@ export default function App() {
                         <p className={`text-[10px] mt-3 font-bold uppercase tracking-wider text-left ${isProposed ? 'text-gray-400 italic' : 'text-[#b5a48b]'}`}>Am {showDate}</p>
                     </div>
                 </div>
-                {confirmedTermine.includes(b.id) || getValue(b, 'Status') === "Bestätigt" ? (
+                {karte === 'abgesagt' ? (
+                    <div className="bg-gray-100 text-gray-500 py-4 text-center font-black uppercase text-xs flex items-center justify-center gap-2"><X size={16} strokeWidth={3}/> Termin abgesagt</div>
+                ) : karte === 'angenommen' ? (
                     <div className="bg-[#e6f4ea] text-[#1e4620] py-4 text-center font-black uppercase text-xs flex items-center justify-center gap-2 animate-in slide-in-from-bottom-2"><Check size={16} strokeWidth={3}/> Termin angenommen</div>
-                ) : pendingChanges.includes(b.id) || getValue(b, 'Status') === "Änderungswunsch" || getValue(b, 'Status') === "Anfrage" ? (
+                ) : karte === 'wartet' ? (
                     <div className="bg-[#fff7ed] text-[#c2410c] py-4 text-center font-black uppercase text-xs flex items-center justify-center gap-2 animate-in slide-in-from-bottom-2"><AlertCircle size={16} strokeWidth={3}/> Warten auf Rückmeldung</div>
                 ) : editingTermin === b.id ? (
                     <div className="bg-[#fdfcfb] border-t p-4 animate-in slide-in-from-bottom-2">
@@ -3063,10 +3072,15 @@ export default function App() {
                         </div>
                     </div>
                 ) : (
+                    <>
+                    {anfrageVomBuero(b) && (
+                        <p className="border-t border-gray-100 bg-[#fff7ed] text-[#854F0B] px-6 py-3 text-sm font-bold text-center">Der Pflegedienst fragt: Passt Ihnen dieser Termin?</p>
+                    )}
                     <div className="flex border-t border-gray-100">
                         <button onClick={() => handleTerminConfirm(b.id)} className="flex-1 bg-[#e6f4ea] hover:bg-[#d1e7d8] text-[#1e4620] py-4 font-black uppercase text-[10px] tracking-wider transition-colors border-r border-white">Termin ok</button>
                         <button onClick={() => setEditingTermin(b.id)} className="flex-1 bg-[#fce8e6] hover:bg-[#fadbd8] text-[#8a1c14] py-4 font-black uppercase text-[10px] tracking-wider transition-colors">Termin ändern</button>
                     </div>
+                    </>
                 )}
               </div>
             );

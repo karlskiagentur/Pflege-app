@@ -3,6 +3,15 @@ import { airtable, requireAuth, ownOr403, sendError, handledPreflight, TABLES } 
 const URLAUB = 'tblPfBhWtAg9GEhWb'; // Patienten-Urlaub
 const TERMINANFRAGEN = 'tblabkgCUxZmRzz6h'; // Inbox für Klienten-Terminwünsche (nicht der Dienstplan)
 
+// Abgesagte Termine lassen sich in der App weder bestätigen noch verschieben (Meldung 29.11.2026): „Termin ok“
+// würde einen vom Büro abgesagten Termin sonst wieder auf „Bestätigt“ setzen. Die App zeigt dafür keine Knöpfe
+// (src/termine.ts); das hier schützt z. B. eine Ansicht, die vor der Absage geladen wurde.
+export const TERMIN_ABGESAGT = 'Dieser Termin wurde abgesagt.';
+const statusVon = (rec) => {
+  const v = rec && rec.fields ? rec.fields.Status : '';
+  return String((v && typeof v === 'object' ? v.name : v) || '').trim();
+};
+
 // Ersetzt den n8n-Webhook "service_submit" – vollständig auf Vercel, ohne n8n.
 // Erwartet JSON (kein FormData mehr):
 //   { token, typ, recordId?, nachricht?, betreff?, wunschDatum?, wunschZeit? }
@@ -20,6 +29,7 @@ export default async function handler(req, res) {
     if (t.includes('Termin_bestatigen')) {
       const rec = await ownOr403(res, TABLES.BESUCHE, recordId, patient.id);
       if (!rec) return;
+      if (statusVon(rec) === 'Abgesagt') { res.status(409).json({ status: 'error', message: TERMIN_ABGESAGT }); return; }
       await airtable(`${TABLES.BESUCHE}/${recordId}`, {
         method: 'PATCH', body: JSON.stringify({ fields: { Status: 'Bestätigt' } }),
       });
@@ -30,6 +40,7 @@ export default async function handler(req, res) {
     if (t.includes('Terminverschiebung')) {
       const rec = await ownOr403(res, TABLES.BESUCHE, recordId, patient.id);
       if (!rec) return;
+      if (statusVon(rec) === 'Abgesagt') { res.status(409).json({ status: 'error', message: TERMIN_ABGESAGT }); return; }
       await airtable(`${TABLES.BESUCHE}/${recordId}`, {
         method: 'PATCH',
         body: JSON.stringify({ fields: { Status: 'Änderungswunsch', Notiz_Patient: String(nachricht || '').slice(0, 2000) } }),

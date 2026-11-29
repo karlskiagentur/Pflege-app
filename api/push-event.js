@@ -222,6 +222,9 @@ export default async function handler(req, res) {
           message = `Ihr Termin "${taetigkeit}" wurde abgesagt.`;
         } else if (anlass === 'Geändert') {
           message = `Ihr Termin "${taetigkeit}" wurde geändert` + (wann ? ` - neuer Termin: ${wann}.` : '.');
+        } else if (status === 'Anfrage') {
+          // Das Büro fragt, ob der Termin passt: Der Klient antwortet in der App („Termin ok“ / „Termin ändern“).
+          message = `Terminanfrage: "${taetigkeit}"` + (wann ? ` am ${wann}` : '') + '. Bitte in der App bestätigen oder ändern.';
         } else {
           message = `Neuer Termin: "${taetigkeit}"` + (wann ? ` am ${wann}` : '');
         }
