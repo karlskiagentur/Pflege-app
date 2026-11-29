@@ -4,7 +4,8 @@ import {
   X, Upload, Mic, LogOut, Calendar as CalendarIcon,
   ChevronRight, Send, Euro, FileCheck, Plane, Play, Plus,
   CheckCircle2, Circle, ChevronDown, ChevronUp, Check, PlusCircle, AlertCircle, History, Bell, AlertTriangle, ExternalLink, Clock,
-  Flag, UserX, CalendarX, MoreHorizontal, Download, Eye, PenLine, RotateCcw, MapPin, Navigation
+  Flag, UserX, CalendarX, MoreHorizontal, Download, Eye, PenLine, RotateCcw, MapPin, Navigation,
+  CalendarOff, Thermometer
 } from 'lucide-react';
 
 import { subscribeToPush, isPushSubscribed, subscribeMitarbeiter, VAPID_APP_SERVER_KEY, pushVomKontoLoesen, pushAboUebernehmen } from './push';
@@ -21,6 +22,8 @@ import { bezahlteAusfallTage, type BezahlterAusfallTag } from '../api/_zeitkonto
 import { klientenSicher, mapsUrl } from './klienten';
 // Neue App-Version: Mitarbeiter-App startet beim Zurückkehren von selbst neu (oder zeigt den Hinweis).
 import { bundleAus, maInArbeit, neustartVormerken, reiterMerken, reiterNachNeustart, sitzungsSpeicher } from './version';
+// Reiter „Abwesenheit“: Urlaub (ohne Feiertage) oder Krank melden – Texte und Prüfungen.
+import { ABWESENHEIT_ARTEN, artVon, statusText, statusFarbe, tageText, vorschauText, eingabeFehler, heuteLokal, type AbwesenheitArt } from './abwesenheit';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
 const START_ZIEL: PushZiel | null = typeof window !== 'undefined' ? zielAusAdresse(window.location.search) : null;
@@ -530,6 +533,9 @@ export default function App() {
   const [urlaubSending, setUrlaubSending] = useState(false);
   const [urlaubListe, setUrlaubListe] = useState<any[]>([]);
   const [urlaubLoading, setUrlaubLoading] = useState(false);
+  const [urlaubArt, setUrlaubArt] = useState<AbwesenheitArt>('Urlaub');   // Reiter „Abwesenheit“: Urlaub oder Krank
+  const [urlaubFehler, setUrlaubFehler] = useState('');                    // Hinweis unter dem Formular
+  const [urlaubListeFehler, setUrlaubListeFehler] = useState(false);      // Einträge nicht ladbar
   const [lohnListe, setLohnListe] = useState<any[]>([]);
   // Lohn / Zeit: Bereichswahl + Live-Zeitnachweis (nur zur Laufzeit, nichts wird gespeichert)
   const [lohnBereich, setLohnBereich] = useState<'abrechnung' | 'zeit'>('abrechnung');
@@ -1355,6 +1361,7 @@ export default function App() {
     setZeitTermine(null);
     setLohnListe([]);
     setUrlaubListe([]);
+    setUrlaubVon(''); setUrlaubBis(''); setUrlaubNotiz(''); setUrlaubArt('Urlaub'); setUrlaubFehler('');
     maLetzterAbrufRef.current = 0;
     setLoginError('Ihre Sitzung ist abgelaufen. Bitte erneut anmelden.');
   };
@@ -1661,34 +1668,55 @@ export default function App() {
       }
       const data = await res.json();
       setUrlaubListe(Array.isArray(data) ? data : []);
+      setUrlaubListeFehler(false);
     } catch (err: any) {
-      console.error('Fehler beim Laden der Urlaubsliste:', err);
-      alert('Fehler beim Laden der Urlaubsanträge: ' + err.message);
+      console.error('Fehler beim Laden der Abwesenheiten:', err);
+      setUrlaubListeFehler(true);
       reportClientError('urlaub-liste', err, {});
     }
     finally { setUrlaubLoading(false); }
   };
 
+  // Reiter „Abwesenheit“: Art wählen. Wer auf „Krank“ wechselt, bekommt heute als Vorschlag (änderbar).
+  const waehleUrlaubArt = (art: AbwesenheitArt) => {
+    setUrlaubArt(art);
+    setUrlaubFehler('');
+    if (art === 'Krank' && !urlaubVon && !urlaubBis) {
+      const heute = heuteLokal();
+      setUrlaubVon(heute);
+      setUrlaubBis(heute);
+    }
+  };
+
+  // Urlaub beantragen oder krank melden (/api/urlaub-antrag, Feld „Art“). Prüffehler stehen unter dem
+  // Formular, technische Fehler gehen zusätzlich an den Betreiber.
   const handleUrlaubAntrag = async () => {
-    if (!urlaubVon || !urlaubBis) return;
+    const fehler = eingabeFehler(urlaubVon, urlaubBis);
+    if (!urlaubVon || !urlaubBis || fehler) { setUrlaubFehler(fehler); return; }
+    const art = urlaubArt;
+    const was = art === 'Krank' ? 'Die Krankmeldung' : 'Der Urlaubsantrag';
     setUrlaubSending(true);
+    setUrlaubFehler('');
     try {
       const res = await fetchWithTimeout('/api/urlaub-antrag', {
         method: 'POST',
         headers: maAuth(),
-        body: JSON.stringify({ von: urlaubVon, bis: urlaubBis, notiz: urlaubNotiz }),
+        body: JSON.stringify({ art, von: urlaubVon, bis: urlaubBis, notiz: urlaubNotiz }),
       });
       if (res.status === 401) { logoutMitarbeiterAuth(); return; }
       if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`Server antwortete mit ${res.status}: ${text}`);
+        const data = await res.json().catch(() => null);
+        const meldung = data && typeof data.message === 'string' ? data.message : '';
+        // Prüffehler (400) und „gerade nicht möglich“ (503) erklärt der Server verständlich.
+        if (meldung && (res.status === 400 || res.status === 503)) { setUrlaubFehler(meldung); return; }
+        throw new Error(`Server antwortete mit ${res.status}: ${meldung}`);
       }
-      setUrlaubVon(''); setUrlaubBis(''); setUrlaubNotiz('');
+      setUrlaubVon(''); setUrlaubBis(''); setUrlaubNotiz(''); setUrlaubArt('Urlaub');
       await fetchUrlaubListe();
     } catch (err: any) {
-      console.error('Fehler beim Urlaubsantrag:', err);
-      alert('Fehler beim Senden des Urlaubsantrags: ' + err.message);
-      reportClientError('urlaub-antrag', err, {});
+      console.error(`Fehler beim Senden (${was}):`, err);
+      setUrlaubFehler(`${was} konnte gerade nicht gesendet werden. Bitte gleich noch einmal versuchen${art === 'Krank' ? ' oder im Büro anrufen' : ''}.`);
+      reportClientError('urlaub-antrag', err, { art });
     }
     finally { setUrlaubSending(false); }
   };
@@ -2121,58 +2149,79 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB: URLAUB */}
+        {/* TAB: ABWESENHEIT (vorher „Urlaub“, Wunsch Karl 29.11.2026): Urlaub beantragen oder krank melden.
+            Urlaubstage ohne gesetzliche Feiertage, Krank zählt jeden Tag (src/abwesenheit.ts). */}
         {mitarbeiterTab === 'urlaub' && (
           <div className="animate-in fade-in">
             <div className="text-center mb-6">
-              <div className="w-16 h-16 bg-[#F9F7F4] rounded-full flex items-center justify-center mx-auto mb-4"><Plane size={32} className="text-[#b5a48b]" /></div>
-              <h2 className="text-3xl font-black text-[#3A3A3A]">Urlaubsplanung</h2>
-              <p className="text-xs text-gray-400 mt-1">Beantrage deinen Urlaub und sieh den Stand.</p>
+              <div className="w-16 h-16 bg-[#F9F7F4] rounded-full flex items-center justify-center mx-auto mb-4"><CalendarOff size={32} className="text-[#b5a48b]" /></div>
+              <h2 className="text-3xl font-black text-[#3A3A3A]">Abwesenheit</h2>
+              <p className="text-xs text-gray-400 mt-1">Urlaub beantragen oder krank melden – und den Stand sehen.</p>
             </div>
 
-            {/* ANTRAGSFORMULAR */}
+            {/* FORMULAR: zuerst die Art */}
             <div className="bg-white rounded-[2rem] p-6 shadow-sm border border-gray-100 mb-8 space-y-4">
+              <div className="grid grid-cols-2 gap-2 bg-[#F9F7F4] p-1 rounded-2xl" role="radiogroup" aria-label="Art der Abwesenheit">
+                {ABWESENHEIT_ARTEN.map((art) => (
+                  <button key={art} type="button" role="radio" aria-checked={urlaubArt === art}
+                    onClick={() => waehleUrlaubArt(art)}
+                    className={`flex items-center justify-center gap-2 py-3 rounded-xl font-black text-sm transition-all ${urlaubArt === art ? (art === 'Krank' ? 'bg-[#993C1D] text-white shadow' : 'bg-[#b5a48b] text-white shadow') : 'text-gray-500'}`}>
+                    {art === 'Krank' ? <Thermometer size={16} /> : <Plane size={16} />} {art}
+                  </button>
+                ))}
+              </div>
               <div>
-                <label className="text-[10px] font-black uppercase text-[#b5a48b]">VON WANN</label>
-                <input type="date" value={urlaubVon} onChange={(e) => setUrlaubVon(e.target.value)}
+                <label className="text-[10px] font-black uppercase text-[#b5a48b]">{urlaubArt === 'Krank' ? 'KRANK SEIT' : 'VON WANN'}</label>
+                <input type="date" value={urlaubVon} onChange={(e) => { setUrlaubVon(e.target.value); setUrlaubFehler(''); }}
                   style={{ colorScheme: 'light' }}
                   className="w-full bg-[#F9F7F4] rounded-xl p-3 mt-1 outline-none" />
               </div>
               <div>
-                <label className="text-[10px] font-black uppercase text-[#b5a48b]">BIS WANN</label>
-                <input type="date" value={urlaubBis} onChange={(e) => setUrlaubBis(e.target.value)}
+                <label className="text-[10px] font-black uppercase text-[#b5a48b]">{urlaubArt === 'Krank' ? 'VORAUSSICHTLICH BIS' : 'BIS WANN'}</label>
+                <input type="date" value={urlaubBis} min={urlaubVon || undefined} onChange={(e) => { setUrlaubBis(e.target.value); setUrlaubFehler(''); }}
                   style={{ colorScheme: 'light' }}
                   className="w-full bg-[#F9F7F4] rounded-xl p-3 mt-1 outline-none" />
               </div>
-              <textarea placeholder="Notiz (optional)" value={urlaubNotiz}
+              {(urlaubFehler || eingabeFehler(urlaubVon, urlaubBis)) ? (
+                <p role="alert" className="text-sm font-bold text-[#993C1D]">{urlaubFehler || eingabeFehler(urlaubVon, urlaubBis)}</p>
+              ) : vorschauText(urlaubArt, urlaubVon, urlaubBis) ? (
+                <p className="text-sm text-gray-600 bg-[#F9F7F4] rounded-xl p-3">{vorschauText(urlaubArt, urlaubVon, urlaubBis)}</p>
+              ) : null}
+              {/* Krank: Gesundheitsdaten nur so weit nötig (Art. 9 DSGVO) - der Zeitraum genügt, keine Diagnose. */}
+              <textarea placeholder={urlaubArt === 'Krank' ? 'Notiz (optional) – bitte keine Diagnose' : 'Notiz (optional)'} value={urlaubNotiz}
                 onChange={(e) => setUrlaubNotiz(e.target.value)}
                 className="w-full bg-[#F9F7F4] rounded-xl p-3 outline-none min-h-[70px] resize-none" />
               <button onClick={handleUrlaubAntrag}
-                disabled={!urlaubVon || !urlaubBis || urlaubSending}
-                className="w-full bg-[#b5a48b] text-white py-4 rounded-2xl font-black uppercase shadow-lg active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2">
-                {urlaubSending ? <RefreshCw className="animate-spin" size={18}/> : <><Send size={16}/> Urlaub beantragen</>}
+                disabled={!urlaubVon || !urlaubBis || urlaubSending || !!eingabeFehler(urlaubVon, urlaubBis)}
+                className={`w-full ${urlaubArt === 'Krank' ? 'bg-[#993C1D]' : 'bg-[#b5a48b]'} text-white py-4 rounded-2xl font-black uppercase shadow-lg active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2`}>
+                {urlaubSending ? <RefreshCw className="animate-spin" size={18}/> : <><Send size={16}/> {urlaubArt === 'Krank' ? 'Krankmeldung senden' : 'Urlaub beantragen'}</>}
               </button>
             </div>
 
-            {/* MEINE ANTRÄGE */}
-            <p className="text-[11px] font-black uppercase tracking-wide text-gray-400 mb-3">Meine Anträge</p>
+            {/* MEINE EINTRÄGE */}
+            <p className="text-[11px] font-black uppercase tracking-wide text-gray-400 mb-3">Meine Einträge</p>
             {urlaubLoading ? (
               <div className="flex justify-center py-6"><RefreshCw size={24} className="animate-spin text-[#b5a48b]" /></div>
+            ) : urlaubListeFehler ? (
+              <div className="bg-white rounded-2xl p-5 text-gray-500 text-center">Deine Einträge können gerade nicht geladen werden. Bitte später noch einmal öffnen.</div>
             ) : urlaubListe.length === 0 ? (
-              <div className="bg-white rounded-2xl p-5 text-gray-400 italic text-center">Noch keine Anträge.</div>
+              <div className="bg-white rounded-2xl p-5 text-gray-400 italic text-center">Noch keine Einträge.</div>
             ) : (
               urlaubListe.map((u) => {
-                const tage = Math.max(1, Math.round((new Date(u.bis).getTime() - new Date(u.von).getTime()) / 86400000) + 1);
-                const badge = u.status === 'Genehmigt' ? { cls: 'text-[#0F6E56] bg-[#E1F5EE]' }
-                  : u.status === 'Abgelehnt' ? { cls: 'text-[#993C1D] bg-[#FAECE7]' }
-                  : { cls: 'text-[#854F0B] bg-[#FAEEDA]' };
+                const art = artVon(u.art);
+                const tage = tageText(art, u.von, u.bis);
+                const farbe = statusFarbe(u.status);
+                const badge = farbe === 'gruen' ? 'text-[#0F6E56] bg-[#E1F5EE]' : farbe === 'rot' ? 'text-[#993C1D] bg-[#FAECE7]' : 'text-[#854F0B] bg-[#FAEEDA]';
                 return (
-                  <div key={u.id} className={`bg-white rounded-2xl border border-gray-100 p-4 mb-2 flex items-center justify-between ${u.status === 'Abgelehnt' ? 'opacity-70' : ''}`}>
-                    <div>
+                  <div key={u.id} className={`bg-white rounded-2xl border border-gray-100 p-4 mb-2 flex items-center justify-between gap-3 ${u.status === 'Abgelehnt' ? 'opacity-70' : ''}`}>
+                    <div className="min-w-0">
+                      <p className={`text-[10px] font-black uppercase flex items-center gap-1 ${art === 'Krank' ? 'text-[#993C1D]' : 'text-[#335F8F]'}`}>
+                        {art === 'Krank' ? <Thermometer size={12} /> : <Plane size={12} />} {art}
+                      </p>
                       <p className="text-sm font-bold text-gray-700">{formatDate(u.von)} – {formatDate(u.bis)}</p>
-                      <p className="text-xs text-gray-400">{tage} {tage === 1 ? 'Tag' : 'Tage'}</p>
+                      {tage.haupt && <p className="text-xs text-gray-400">{tage.haupt}{tage.zusatz ? ` · ${tage.zusatz}` : ''}</p>}
                     </div>
-                    <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-full ${badge.cls}`}>{u.status}</span>
+                    <span className={`shrink-0 text-[10px] font-black uppercase px-2.5 py-1 rounded-full ${badge}`}>{statusText(art, u.status)}</span>
                   </div>
                 );
               })
@@ -2586,7 +2635,7 @@ export default function App() {
       )}
 
       {/* MITARBEITER-NAV */}
-      <nav className="fixed bottom-0 left-0 right-0 bg-white/95 border-t flex justify-around p-5 pb-11 z-50 rounded-t-[3rem] shadow-2xl">{[ { id: 'uebersicht', icon: Phone, label: 'Übersicht' }, { id: 'tagesplan', icon: CalendarDays, label: 'Plan' }, { id: 'adressen', icon: MapPin, label: 'Adressen' }, { id: 'urlaub', icon: Plane, label: 'Urlaub' }, { id: 'lohn', icon: Euro, label: 'Lohn / Zeit' } ].map((tab) => (
+      <nav className="fixed bottom-0 left-0 right-0 bg-white/95 border-t flex justify-around p-5 pb-11 z-50 rounded-t-[3rem] shadow-2xl">{[ { id: 'uebersicht', icon: Phone, label: 'Übersicht' }, { id: 'tagesplan', icon: CalendarDays, label: 'Plan' }, { id: 'adressen', icon: MapPin, label: 'Adressen' }, { id: 'urlaub', icon: CalendarOff, label: 'Abwesenheit' }, { id: 'lohn', icon: Euro, label: 'Lohn / Zeit' } ].map((tab) => (
         <button
             key={tab.id}
             onClick={() => maZuReiter(tab.id as 'uebersicht'|'tagesplan'|'adressen'|'urlaub'|'lohn')}

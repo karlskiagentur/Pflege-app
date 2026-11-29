@@ -82,6 +82,10 @@ export function abgeschlossenerMonat(heute) {
 //              (dieselbe Spalte; üblich bei Teil- und Vollzeit): Dann stehen sie da und zählen zur
 //              Monatssumme. Ohne Eintrag (üblich beim Minijob) oder mit 0:00 bleibt es beim Tag („–“)
 //              – die Lohnfortzahlung rechnet dann das Lohnbüro.
+// - Feiertag:  gesetzlicher Feiertag in einem Urlaub – kein Urlaubstag (Wunsch Karl 29.11.2026; die
+//              Automation „Urlaubsantrag → Dienstplan“ trägt ihn so ein). Wie Krank: Stunden nur, wenn
+//              das Büro sie einträgt (Feiertagsvergütung), dann zählen sie zur Monatssumme; sonst nur der
+//              Tag („–“) – die Feiertagsvergütung rechnet dann das Lohnbüro.
 // - Abwesend und jede andere Art: nur der Tag, keine Stunden („–“).
 // Stunden gelten genau so, wie eingetragen (ganze Minuten, kein 15-Minuten-Takt, z. B. 7:42).
 // Von/Bis einer Abwesenheit ist nur das Zeitfenster und zählt nie. Keine Art zählt je zu den
@@ -91,15 +95,15 @@ export function abgeschlossenerMonat(heute) {
 export const ABWESENHEIT_STUNDEN_FELD = 'Stunden Urlaub/Gleitzeit';
 export const ABWESENHEIT_STUNDEN_MAX_MIN = 24 * 60; // mehr als ein ganzer Tag ist ein Tippfehler
 export const ABWESENHEIT_MIT_STUNDEN = ['Urlaub', 'Gleitzeit'];   // hier gehören Stunden hin – fehlen sie, zählt der Tag 0:00
-export const ABWESENHEIT_STUNDEN_FREIWILLIG = ['Krank'];          // Stunden nur, wenn das Büro sie einträgt; sonst nur der Tag
-export const ABWESENHEIT_BEZAHLT = ['Urlaub', 'Krank'];           // eingetragene Stunden zählen zur Monatssumme
+export const ABWESENHEIT_STUNDEN_FREIWILLIG = ['Krank', 'Feiertag']; // Stunden nur, wenn das Büro sie einträgt; sonst nur der Tag
+export const ABWESENHEIT_BEZAHLT = ['Urlaub', 'Krank', 'Feiertag']; // eingetragene Stunden zählen zur Monatssumme
 
 const artText = (a) => String(a || '').trim();
 /** Gehören zu dieser Art immer Stunden (Urlaub, Gleitzeit)? Fehlen sie, zählt der Tag 0:00. */
 export const abwesenheitMitStunden = (a) => ABWESENHEIT_MIT_STUNDEN.includes(artText(a));
-/** Kann das Büro zu dieser Art Stunden eintragen, muss es aber nicht (Krank)? */
+/** Kann das Büro zu dieser Art Stunden eintragen, muss es aber nicht (Krank, Feiertag)? */
 export const abwesenheitStundenFreiwillig = (a) => ABWESENHEIT_STUNDEN_FREIWILLIG.includes(artText(a));
-/** Zählen eingetragene Stunden dieser Art zur Monatssumme (Urlaub, Krank)? */
+/** Zählen eingetragene Stunden dieser Art zur Monatssumme (Urlaub, Krank, Feiertag)? */
 export const abwesenheitBezahlt = (a) => ABWESENHEIT_BEZAHLT.includes(artText(a));
 
 /**
@@ -116,7 +120,7 @@ export function abwesenheitsMinuten(fields, abwesenheitsArt) {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null;
   const min = Math.round(v / 60);
   if (min > ABWESENHEIT_STUNDEN_MAX_MIN) return null;
-  // Urlaub/Gleitzeit: 0:00 ist ein bewusster Eintrag. Krank: 0:00 heißt „keine Stunden“ (nur der Tag).
+  // Urlaub/Gleitzeit: 0:00 ist ein bewusster Eintrag. Krank/Feiertag: 0:00 heißt „keine Stunden“ (nur der Tag).
   return freiwillig && min === 0 ? null : min;
 }
 

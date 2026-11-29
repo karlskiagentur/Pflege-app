@@ -127,14 +127,16 @@ test('Mitarbeiter-App rechnet „Lohn / Zeit“ im selben Zeitraum (statt Kalend
 // (Zeitkonto, nicht in der Monatssumme), Abwesend nur der Tag – nie eine Zahl.
 // Krank (Wunsch Geschäftsleitung 25.11.2026): der Tag immer; Stunden nur, wenn das Büro sie einträgt
 // (Teil-/Vollzeit) – dann bezahlt wie Urlaub; ohne Eintrag (Minijob) bleibt es beim Tag.
-test('Arten: Stunden gehören zu Urlaub und Gleitzeit, bei Krank sind sie freiwillig; bezahlt sind Urlaub und Krank', () => {
+// Feiertag (Wunsch Karl 29.11.2026): gesetzlicher Feiertag in einem Urlaub, kein Urlaubstag – wie Krank:
+// Stunden nur, wenn das Büro sie einträgt (Feiertagsvergütung), dann bezahlt; sonst nur der Tag.
+test('Arten: Stunden gehören zu Urlaub und Gleitzeit, bei Krank und Feiertag sind sie freiwillig; bezahlt sind Urlaub, Krank und Feiertag', () => {
   assert.equal(ABWESENHEIT_STUNDEN_FELD, 'Stunden Urlaub/Gleitzeit');
   assert.deepEqual(ABWESENHEIT_MIT_STUNDEN, ['Urlaub', 'Gleitzeit']);
-  assert.deepEqual(ABWESENHEIT_STUNDEN_FREIWILLIG, ['Krank']);
-  assert.deepEqual(ABWESENHEIT_BEZAHLT, ['Urlaub', 'Krank']);
+  assert.deepEqual(ABWESENHEIT_STUNDEN_FREIWILLIG, ['Krank', 'Feiertag']);
+  assert.deepEqual(ABWESENHEIT_BEZAHLT, ['Urlaub', 'Krank', 'Feiertag']);
   for (const [art, mit, frei, bez] of [
     ['Urlaub', true, false, true], [' Urlaub ', true, false, true], ['Gleitzeit', true, false, false],
-    ['Krank', false, true, true], [' Krank ', false, true, true], ['Abwesend', false, false, false],
+    ['Krank', false, true, true], [' Krank ', false, true, true], ['Feiertag', false, true, true], ['Abwesend', false, false, false],
     ['', false, false, false], [undefined, false, false, false], ['urlaub', false, false, false], ['krank', false, false, false],
   ]) {
     assert.equal(abwesenheitMitStunden(art), mit, `mitStunden ${art}`);

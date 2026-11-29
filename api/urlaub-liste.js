@@ -2,6 +2,13 @@ import { airtable, sendError, requireMitarbeiter, esc, handledPreflight } from '
 
 const URLAUB = 'tbltiTbieKAxp4pSQ'; // Tabelle "Mitarbeiter_Urlaub" (ID statt Name)
 
+// Airtable liefert Auswahlwerte als Text, manchmal als { name } oder Liste.
+const text = (v) => {
+  if (Array.isArray(v)) return text(v[0]);
+  if (v && typeof v === 'object') return String(v.name || '');
+  return v === undefined || v === null ? '' : String(v);
+};
+
 export default async function handler(req, res) {
   if (handledPreflight(req, res)) return;
   if (req.method !== 'POST') {
@@ -16,9 +23,11 @@ export default async function handler(req, res) {
     const data = await airtable(`${URLAUB}?filterByFormula=${formula}`);
     const liste = (data.records || []).map(r => ({
       id: r.id,
+      // Art: „Krank“ oder „Urlaub“ (ältere Einträge ohne Art sind Urlaubsanträge)
+      art: text(r.fields && r.fields.Art) === 'Krank' ? 'Krank' : 'Urlaub',
       von: (r.fields && r.fields.Von) || '',
       bis: (r.fields && r.fields.Bis) || '',
-      status: (r.fields && r.fields.Status) || 'Beantragt',
+      status: text(r.fields && r.fields.Status) || 'Beantragt',
       notiz: (r.fields && r.fields.Notiz) || '',
     }));
     liste.sort((a, b) => new Date(b.von).getTime() - new Date(a.von).getTime());

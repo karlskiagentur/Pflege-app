@@ -728,3 +728,32 @@ test('Monatslauf: scheitert die zweite Abfrage, läuft er wie bisher weiter und 
   assert.deepEqual(log.erstellt, [MA]);
   assert.ok(gemeldet.some((z) => z.includes('Abgesagte Einsätze mit Abwesenheit nicht lesbar')), 'Betreiber wird alarmiert');
 });
+
+// ================================================================ Feiertag im Urlaub (Wunsch Karl 29.11.2026)
+// Gesetzliche Feiertage in einem Urlaub sind kein Urlaubstag: Die Automation „Urlaubsantrag → Dienstplan“
+// trägt dort „Feiertag“ ein. Wie Krank: ohne Stunden nur der Tag (Feiertagsvergütung rechnet das Lohnbüro),
+// mit eingetragenen Stunden bezahlt – auf dem Stundenzettel, im Wochendienstplan und in der App gleich.
+test('Feiertag im Urlaub: kein Urlaubstag – ohne Stunden nur der Tag, mit Stunden bezahlt', () => {
+  const ohne = berechneZeitnachweis([
+    zeile('2026-11-23', 'Urlaub', std(8)), zeile('2026-11-01', 'Feiertag', { 'Tätigkeit': 'Allerheiligen' }),
+  ], { jetzt: FINAL });
+  assert.deepEqual(n0(ohne), [['2026-11-01', 'Feiertag', null], ['2026-11-23', 'Urlaub', 480]]);
+  assert.deepEqual(sz.abwesenheitSummen(ohne), [
+    { label: 'Urlaub (1 Tag)', anzeige: '8:00 Std.', notiz: 'bezahlt, vom Büro eingetragen', bezahlt: true },
+    { label: 'Feiertag (1 Tag)', anzeige: '–', notiz: 'Feiertagsvergütung rechnet das Lohnbüro', bezahlt: false },
+  ]);
+  assert.equal(sz.summeNotiz(ohne), '= Ist + Kunden-Anfahrt + Urlaub');
+  assert.deepEqual(sz.abwesenheitZeilen(ohne).map((z) => [z.datum, z.ist, z.klient]), [
+    ['01.11.2026', '–', 'Feiertag · Allerheiligen'], ['23.11.2026', '8:00', 'Urlaub'],
+  ]);
+  const mit = berechneZeitnachweis([zeile('2026-11-01', 'Feiertag', { 'Tätigkeit': 'Allerheiligen', ...std(8) })], { jetzt: FINAL });
+  assert.deepEqual(sz.abwesenheitSummen(mit), [
+    { label: 'Feiertag (1 Tag)', anzeige: '8:00 Std.', notiz: 'Feiertagsvergütung, vom Büro eingetragen', bezahlt: true },
+  ]);
+  assert.equal(sz.summeNotiz(mit), '= Ist + Kunden-Anfahrt + Feiertag');
+  assert.equal(hm(mit.summen.bezahltMin), '8:00');
+  // 0:00 heißt wie bei Krank „keine Stunden“ (nur der Tag)
+  const null0 = berechneZeitnachweis([zeile('2026-11-01', 'Feiertag', std(0))], { jetzt: FINAL });
+  assert.deepEqual(sz.abwesenheitSummen(null0).map((z) => z.anzeige), ['–']);
+});
+const n0 = (n) => n.abwesenheiten.map((a) => [a.datum, a.art, a.min]);

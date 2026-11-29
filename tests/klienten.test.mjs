@@ -291,7 +291,7 @@ test('App.tsx: Reiter „Adressen“, Adresse auf allen Einsatzkarten, jeder Adr
   assert.match(app, /import \{ klientenSicher, mapsUrl \} from '\.\/klienten';/);
   assert.ok(!/const mapsUrl\b/.test(app) && !app.includes('google.com/maps'), 'eigene Maps-Adresse in App.tsx');
   // fünfter Reiter zwischen Plan und Urlaub
-  assert.match(app, /\{ id: 'tagesplan', icon: CalendarDays, label: 'Plan' \}, \{ id: 'adressen', icon: MapPin, label: 'Adressen' \}, \{ id: 'urlaub', icon: Plane, label: 'Urlaub' \}/);
+  assert.match(app, /\{ id: 'tagesplan', icon: CalendarDays, label: 'Plan' \}, \{ id: 'adressen', icon: MapPin, label: 'Adressen' \}, \{ id: 'urlaub', icon: CalendarOff, label: 'Abwesenheit' \}/);
   // jeder Adress-Link: neues Fenster (Handy: Google-Maps-App), ohne Rückverweis auf die App
   const links = app.match(/<a\b[^>]*?href=\{mapsUrl\([^>]*>/g) || [];
   assert.equal(links.length, 4, 'Übersicht, Plan/Heute, Plan/Demnächst, Adressen');

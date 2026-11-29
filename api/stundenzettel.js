@@ -202,22 +202,25 @@ const tageText = (n) => `${n} ${n === 1 ? 'Tag' : 'Tage'}`;
 /**
  * Summenzeilen je Art für den Fußblock (rein - testbar), z. B.
  * { label: 'Urlaub (3 Tage)', anzeige: '16:00 Std.', notiz: '…', bezahlt: true }.
- * bezahlt = steht vor der Monatssumme und zählt dazu (Urlaub; Krank, wenn das Büro Stunden
- * eingetragen hat); die übrigen stehen danach nur zur Information: Gleitzeit „(6:00 Std.)“, Krank
- * ohne Stunden und Abwesend „–“ (api/_abrechnung.js).
+ * bezahlt = steht vor der Monatssumme und zählt dazu (Urlaub; Krank und Feiertag, wenn das Büro
+ * Stunden eingetragen hat); die übrigen stehen danach nur zur Information: Gleitzeit „(6:00 Std.)“,
+ * Krank und Feiertag ohne Stunden und Abwesend „–“ (api/_abrechnung.js).
  */
 export function abwesenheitSummen(nachweis) {
   return abwesenheitNachArt(nachweis && nachweis.abwesenheiten).map((a) => {
     const label = `${a.art} (${tageText(a.tage)})`;
     const ohne = a.ohneStunden ? `${tageText(a.ohneStunden)} ohne Stunden (0:00)` : '';
     if (a.bezahlt) {
-      const eingetragen = a.art === 'Krank' ? 'Lohnfortzahlung, vom Büro eingetragen' : 'bezahlt, vom Büro eingetragen';
+      const eingetragen = a.art === 'Krank' ? 'Lohnfortzahlung, vom Büro eingetragen'
+        : a.art === 'Feiertag' ? 'Feiertagsvergütung, vom Büro eingetragen' : 'bezahlt, vom Büro eingetragen';
       return { label, anzeige: `${hm(a.min)} Std.`, notiz: ohne ? `davon ${ohne}` : eingetragen, bezahlt: true };
     }
     if (a.mitStunden) {
       return { label, anzeige: `(${hm(a.min)} Std.)`, notiz: ohne ? `Zeitkonto, nicht in der Summe; ${ohne}` : 'Freizeitausgleich (Zeitkonto) – nicht in der Summe', bezahlt: false };
     }
-    return { label, anzeige: '–', notiz: a.art === 'Krank' ? 'Lohnfortzahlung rechnet das Lohnbüro' : 'nicht in der Summe', bezahlt: false };
+    const notiz = a.art === 'Krank' ? 'Lohnfortzahlung rechnet das Lohnbüro'
+      : a.art === 'Feiertag' ? 'Feiertagsvergütung rechnet das Lohnbüro' : 'nicht in der Summe';
+    return { label, anzeige: '–', notiz, bezahlt: false };
   });
 }
 
