@@ -4,11 +4,14 @@ import { lohnUploadPush } from './_lohn.js';
 import { pushNutzlast, einsatzZeitText } from './_push.js';
 import { MITTEILUNGEN, zielgruppeNormal, mitteilungText } from './_mitteilungen.js';
 import { abwesenheit, abwesenheitsGrund } from './_zeitkonto.js';
+import { fuerMitarbeiterSichtbar, heuteBerlin } from './_freigabe.js';
 
 // Push-Ereignisse aus den Airtable-Automationen: { type, recordId }.
 //   besuch         Termin freigegeben (Push_senden = "Senden") -> Klient + eingeplanter Mitarbeiter
+//                  (erst damit sieht die Pflegekraft einen künftigen Einsatz, api/_freigabe.js)
 //                  (Urlaub/Abwesenheit, eigene Zeile ohne Klient: nur der Mitarbeiter)
-//   absage         Termin abgesagt (Status "Abgesagt")         -> eingeplanter Mitarbeiter
+//   absage         Termin abgesagt (Status "Abgesagt")         -> eingeplanter Mitarbeiter (nur wenn er
+//                  den Einsatz schon sehen konnte - nicht bei noch nicht freigegebener Planung)
 //   dokument       Dokument freigegeben                         -> Klient
 //   mitteilung     Mitteilung auf "Senden"                      -> laut Zielgruppe + Verknüpfte
 //   terminanfrage  Anfrage eines Klienten (E-Mail ans Büro)     -> bei Änderungswunsch: Mitarbeiter des Termins
@@ -142,6 +145,16 @@ async function einsatzMitarbeiter(f) {
   return liste;
 }
 
+// Freigabe sofort belegen: „Push senden“ auf „Gesendet“ - VOR dem Laden der Empfänger und dem Versand.
+// Die Automationen melden bei jedem Lauf alle Zeilen mit „Senden“ (selbstheilend). Setzt das Büro mehrere
+// Zeilen gleichzeitig auf „Senden“, laufen mehrere Meldungen parallel; wurde erst nach dem Versand
+// markiert, sah jeder Lauf die Zeile noch auf „Senden“ und schickte den Push erneut (doppelte
+// Meldungen an Klient und Pflegekraft). Schlägt danach etwas fehl, wird der Betreiber alarmiert; es gibt
+// bewusst kein automatisches Zurücksetzen auf „Senden“ (das würde die Automation ohne Ende auslösen).
+async function freigabeBelegen(tabelle, id) {
+  await airtable(`${tabelle}/${id}`, { method: 'PATCH', body: JSON.stringify({ fields: { Push_senden: 'Gesendet' } }) });
+}
+
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') { res.status(200).end(); return; }
   if (req.method !== 'POST') { res.status(405).json({ status: 'error', message: 'Nur POST' }); return; }
@@ -185,10 +198,14 @@ export default async function handler(req, res) {
       let anlass = ereignis || 'Neu';
       if (status === 'Abgesagt' || marker === 'Storniert') anlass = 'Abgesagt';
       else if (marker === 'Änderung') anlass = 'Geändert';
+      const istAbwesenheit = !!abwesenheit(f);
+      const patientIds = f.Patient || [];
+      if (!istAbwesenheit && patientIds.length === 0) { res.status(200).json({ status: 'skipped', grund: 'Kein Klient verknüpft' }); return; }
+      await freigabeBelegen(gateTable, recordId);
       // Urlaub/Abwesenheit (eigene Zeile ohne Klient, Spalte „Abwesend/Urlaub“): Push nur an die
       // Pflegekraft („Urlaub eingetragen – Urlaub am Mo, 09.11.“), nie an einen Klienten. Danach
       // steht die Freigabe auf „Gesendet“ (bleibt nicht auf „Senden“ hängen).
-      if (abwesenheit(f)) {
+      if (istAbwesenheit) {
         message = '';
         if (status !== 'Abgesagt') { // Absage meldet schon „Push an Pfleger bei Stornierung“
           const ma = mitarbeiterEinsatzText(anlass, f);
@@ -199,8 +216,6 @@ export default async function handler(req, res) {
         infoKopie = { typ: 'Urlaub/Abwesenheit', empfaenger: 'zugeteilter Mitarbeiter' };
         leerGrund = 'Kein Push-Abo beim Mitarbeiter (Eintrag steht im Dienstplan und in der App)';
       } else {
-        const patientIds = f.Patient || [];
-        if (patientIds.length === 0) { res.status(200).json({ status: 'skipped', grund: 'Kein Klient verknüpft' }); return; }
         const taetigkeit = txt(f['Tätigkeit']) || 'Unterstützung';
         const wann = fmt(f['Uhrzeit']);
         if (anlass === 'Abgesagt') {
@@ -230,6 +245,9 @@ export default async function handler(req, res) {
       if (!rec) { res.status(200).json({ status: 'skipped', grund: 'Besuch nicht gefunden' }); return; }
       const f = rec.fields || {};
       if (txt(f.Status) !== 'Abgesagt') { res.status(200).json({ status: 'skipped', grund: 'Termin nicht abgesagt' }); return; }
+      // Noch nicht freigegebene Planung (api/_freigabe.js): Die Pflegekraft kennt den Einsatz nicht -
+      // eine Absage wäre die erste Meldung dazu. Kein Push, keine Sperre.
+      if (!fuerMitarbeiterSichtbar(f, heuteBerlin())) { res.status(200).json({ status: 'skipped', grund: 'Einsatz war noch nicht freigegeben' }); return; }
       const zuletzt = Date.parse(txt(f.Push_Absage_MA_Am));
       if (Number.isFinite(zuletzt) && Date.now() - zuletzt < ABSAGE_SPERRE_MS) {
         res.status(200).json({ status: 'skipped', grund: 'Bereits benachrichtigt' }); return;
@@ -259,6 +277,7 @@ export default async function handler(req, res) {
       gateTable = TABLES.DOKUMENTE;
       const patientIds = f.Patient || [];
       if (patientIds.length === 0) { res.status(200).json({ status: 'skipped', grund: 'Kein Klient verknüpft' }); return; }
+      await freigabeBelegen(gateTable, recordId);
       message = `Neue(r) ${txt(f.Typ)} für Sie verfügbar - jetzt in der App ansehen.`;
       hinzufuegen(empfaenger, await loadRec(TABLES.PATIENTEN, patientIds[0]), pushNutzlast(TITLE, message, 'dokumente'));
       infoKopie = { typ: 'Dokument', empfaenger: 'Klient' };
@@ -283,6 +302,8 @@ export default async function handler(req, res) {
       const besuch = await loadRec(TABLES.BESUCHE, firstLink(f.Betroffener_Termin));
       if (!besuch) { res.status(200).json({ status: 'skipped', grund: 'Kein betroffener Termin' }); return; }
       const bf = besuch.fields || {};
+      // Noch nicht freigegebene Planung: Die Pflegekraft kennt den Einsatz nicht (E-Mail ans Büro läuft).
+      if (!fuerMitarbeiterSichtbar(bf, heuteBerlin())) { res.status(200).json({ status: 'skipped', grund: 'Einsatz noch nicht freigegeben: nur E-Mail ans Büro' }); return; }
       const wann = einsatzZeitText(bf);
       message = `${einsatzBei(bf)}${wann ? ` ${wann}` : ''}: Der Klient wünscht eine Änderung. Das Büro klärt den neuen Termin.`;
       const nutzlast = pushNutzlast('Änderungswunsch', message, 'plan');
@@ -358,23 +379,13 @@ export default async function handler(req, res) {
 
     // Keine Push-Empfänger -> skipped.
     if (empfaenger.size === 0) {
-      // Kein Empfaenger-Abo: Freigabe trotzdem als erledigt markieren, damit sie nicht
-      // dauerhaft auf "Senden" haengen bleibt und nicht erneut ausloest.
-      if (gateTable) {
-        await airtable(`${gateTable}/${recordId}`, { method: 'PATCH', body: JSON.stringify({ fields: { Push_senden: 'Gesendet' } }) });
-      }
+      // Kein Empfaenger-Abo: Die Freigabe steht schon auf „Gesendet“ (freigabeBelegen) - sie
+      // bleibt nicht auf „Senden“ hängen und löst nicht erneut aus.
       res.status(200).json({ status: 'skipped', grund: leerGrund }); return;
     }
 
+    // Besuche/Dokumente: Die Freigabe steht schon vor dem Versand auf „Gesendet“ (freigabeBelegen).
     const { gesendet, fehlgeschlagen, details } = await sendToAll(empfaenger);
-
-    // Besuche/Dokumente: Freigabe nach dem Versand automatisch auf "Gesendet" (verhindert
-    // erneutes Ausloesen; der Mitarbeiter sieht, dass der Push raus ist).
-    if (gateTable) {
-      await airtable(`${gateTable}/${recordId}`, {
-        method: 'PATCH', body: JSON.stringify({ fields: { Push_senden: 'Gesendet' } }),
-      });
-    }
 
     // Info-Kopie ans Büro: eine Sammelkopie je erfolgreich ausgelöstem Push
     // (besuch/dokument/mitteilung). Enthält den exakten Push-Text, keine PINs/Token.

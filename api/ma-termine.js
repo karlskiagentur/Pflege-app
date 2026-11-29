@@ -1,6 +1,7 @@
 import { fetchAll, sendError, reportError, requireMitarbeiter, esc, handledPreflight, ohneDruckLinks, TABLES } from './_lib.js';
 import { mitteilungenFuer } from './_mitteilungen.js';
 import { lohnListeFuer } from './_lohn.js';
+import { fuerMitarbeiterSichtbar, heuteBerlin } from './_freigabe.js';
 
 // Zeitfenster: Die Mitarbeiter-App zeigt nur heutige und künftige Einsätze sowie im
 // Zeitnachweis den aktuellen Monat und den Vormonat. Ältere Einsätze werden daher nicht
@@ -71,8 +72,11 @@ export default async function handler(req, res) {
     // übernimmt ihn, ohne dass sich der Mitarbeiter neu anmelden muss.
     res.setHeader('X-Mitarbeiter-Name', encodeURIComponent(String((ma.fields && ma.fields.Name) || '')));
     // Rohe Records wie zuvor mitarbeiter_termine (App sortiert selbst) - ohne die
-    // Druck-Links des Büros (enthalten Schlüssel, siehe ohneDruckLinks).
-    const termine = records.map(ohneDruckLinks);
+    // Druck-Links des Büros (enthalten Schlüssel, siehe ohneDruckLinks). Künftige Einsätze erst
+    // nach der Freigabe durch das Büro („Push senden“ auf „Senden“, api/_freigabe.js): Vorher
+    // sind sie Planung und erscheinen weder in der App noch als „Neu“.
+    const heute = heuteBerlin();
+    const termine = records.filter((r) => fuerMitarbeiterSichtbar(r && r.fields, heute)).map(ohneDruckLinks);
     if (!format2) { res.status(200).json(termine); return; }
     res.status(200).json(mitNeuigkeiten ? { termine, mitteilungen, lohn } : { termine });
   } catch (e) {
