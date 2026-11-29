@@ -2,6 +2,14 @@ import crypto from 'crypto';
 import { airtable, esc, sendError, handledPreflight, TABLES } from './_lib.js';
 
 const LOCK_AFTER = 5;
+
+// Kunden-Nr in der Form des Pflegediensts („L“ + 5 Ziffern, z. B. L00007). Die App setzt ein festes „L“ vor die
+// getippten Ziffern; wer die führenden Nullen weglässt („7“ statt „00007“), schickt „L7“ – auch das soll
+// gefunden werden (Gesamtprüfung 29.11.2026). Längere Nummern bleiben unverändert.
+export function kundenNrKandidaten(eingabe) {
+  const m = /^L?(\d{1,10})$/.exec(String(eingabe || '').trim().toUpperCase());
+  return m ? ['L' + String(parseInt(m[1], 10)).padStart(5, '0')] : [];
+}
 const LOCK_MINUTES = 15;
 
 export default async function handler(req, res) {
@@ -20,8 +28,7 @@ export default async function handler(req, res) {
     // Query per Kunden-Nr. Das seniorentaugliche Zahlenfeld in der App kann kein "L"
     // tippen -> reine Ziffern zusätzlich auf die Kunden-Nr-Form "L#####" abbilden.
     // Eine exakt getippte Kunden-Nr (z. B. am Desktop) bleibt ebenfalls gÜltig.
-    const kandidaten = new Set([kundenNr]);
-    if (/^\d+$/.test(kundenNr)) kandidaten.add('L' + String(parseInt(kundenNr, 10)).padStart(5, '0'));
+    const kandidaten = new Set([kundenNr, ...kundenNrKandidaten(kundenNr)]);
     const formula = encodeURIComponent('OR(' + [...kandidaten].map((k) => `{Kunden_Nr}='${esc(k)}'`).join(',') + ')');
     const data = await airtable(`${TABLES.PATIENTEN}?filterByFormula=${formula}&maxRecords=1`);
     const rec = (data.records || [])[0];

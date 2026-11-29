@@ -2,7 +2,7 @@ import webpush from 'web-push';
 import { airtable, TABLES } from './_lib.js';
 
 // Web-Push an EINEN Mitarbeiter (Personal.Push_Subscription) - gleiche VAPID-Daten wie
-// api/send-push*.js. Konfiguriert wird erst beim ersten Versand: ein fehlender Schlüssel
+// api/push-event.js. Konfiguriert wird erst beim ersten Versand: ein fehlender Schlüssel
 // wird so zu einem gemeldeten Fehler im Aufrufer statt zu einem Absturz beim Laden.
 const VAPID_PUBLIC_KEY =
   'BGsTbCfunMpxOpMNTuMy9S5ERDA1yUi3mYhWa5zkBOXrcCnDxLSaYt4ixweedP7zhP4sOUG3--ZrjssD0W2daFo';

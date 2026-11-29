@@ -1,6 +1,9 @@
 import { airtable, sendError, sendProblem, requireMitarbeiter, esc, handledPreflight, TABLES } from './_lib.js';
 
 const MELDUNGEN = 'tblnl3Zc4L1OLTNkH'; // Tabelle "Meldungen" (ID statt Name)
+// Auswahl „Typ“ in Airtable. Ein unbekannter Wert würde abgelehnt (422 -> „Interner Fehler“ + Alarm) - dann gilt
+// „Sonstiges“, die Meldung geht trotzdem durch.
+export const MELDUNG_TYPEN = ['Kunde nicht angetroffen', 'Planungsfehler', 'Einsatzprobleme', 'Sonstiges'];
 
 export default async function handler(req, res) {
   if (handledPreflight(req, res)) return;
@@ -18,7 +21,7 @@ export default async function handler(req, res) {
 
     const fields = {
       Mitarbeiter: mitarbeiterName, // aus Token abgeleitet, nicht fälschbar
-      Typ: typ || 'Sonstiges',
+      Typ: MELDUNG_TYPEN.includes(typ) ? typ : 'Sonstiges',
       Status: 'Neu',
     };
 

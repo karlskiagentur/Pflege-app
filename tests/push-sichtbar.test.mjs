@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import webpush from 'web-push';
+import { existsSync } from 'node:fs';
 import { airtableAttrappe, antwort, antwortObjekt, anfrage } from './_hilfen.mjs';
 import { einsatzZeitText, pushNutzlast } from '../api/_push.js';
 import { mitteilungText, mitteilungRelevant, mitteilungFuerApp, zielgruppeNormal } from '../api/_mitteilungen.js';
@@ -15,7 +16,6 @@ const ablauf = []; // Reihenfolge von Airtable-Schreibzugriffen und Pushs
 webpush.setVapidDetails = () => {};
 webpush.sendNotification = async (sub, payload) => { ablauf.push('push'); pushes.push({ endpoint: sub.endpoint, ...JSON.parse(payload) }); return { statusCode: 201 }; };
 const { default: pushEvent, mitarbeiterEinsatzText, ABSAGE_SPERRE_MS } = await import('../api/push-event.js');
-const { default: sendPushPfleger } = await import('../api/send-push-pfleger.js');
 
 const T = {
   PATIENTEN: 'tbl5uUUSgC9p10BHQ', PERSONAL: 'tbl3pMfhOLYPsQ5jF', BESUCHE: 'tblXJOSz4LaJCG10M',
@@ -440,12 +440,11 @@ test('app-data: Mitteilungen nur mit ?mitteilungen=1 und nur die eigenen; Push-S
   assert.equal(JSON.stringify(res.body.data.mitteilungen).includes('Interna'), false);
 });
 
-// --- Alt-Weg der Automationen ---------------------------------------------------------------
-test('send-push-pfleger (Alt-Weg): Tipp auf den Push öffnet den Tagesplan', async () => {
-  pushes.length = 0;
-  globalThis.fetch = async () => antwort(200, { id: MA1, fields: { Push_Subscription: abo('alt') } });
-  const res = antwortObjekt();
-  await sendPushPfleger({ method: 'POST', headers: {}, body: { mitarbeiterId: MA1, titel: 'Termin abgesagt', nachricht: 'X wurde abgesagt.' } }, res);
-  assert.equal(res.body.status, 'success');
-  assert.deepEqual([pushes[0].title, pushes[0].body, pushes[0].ziel], ['Termin abgesagt', 'X wurde abgesagt.', 'plan']);
+// --- Alt-Relays entfernt (Gesamtprüfung 29.11.2026) -----------------------------------------------
+// /api/send-push (beliebige Abos) und /api/send-push-pfleger (beliebiger Text an eine Pflegekraft) liefen ohne
+// Anmeldung. Kein Automations- oder App-Weg nutzt sie mehr; sie dürfen nicht zurückkommen.
+test('Push-Relays ohne Anmeldung gibt es nicht mehr', () => {
+  for (const datei of ['send-push.js', 'send-push-pfleger.js']) {
+    assert.equal(existsSync(new URL(`../api/${datei}`, import.meta.url)), false, datei);
+  }
 });

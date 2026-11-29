@@ -10,6 +10,8 @@ import {
 
 import { subscribeToPush, isPushSubscribed, subscribeMitarbeiter, VAPID_APP_SERVER_KEY, pushVomKontoLoesen, pushAboUebernehmen } from './push';
 import { reportClientError, fetchWithTimeout } from './report';
+import { anmeldeFehlerText } from './anmeldung';
+import { dateiVorbereiten, UploadFehler, ZU_GROSS_TEXT } from './upload';
 import PdfVorschau from './PdfVorschau';
 import {
   zielAusAdresse, istPushZiel, ladeJson, speichereJson, einsatzStand, einsatzMarken, neueSchluessel,
@@ -56,19 +58,7 @@ const patTabFuerZiel = (z: PushZiel | null): string | null =>
 // Alle Patienten-Schreibpfade laufen jetzt über /api (Vercel) statt n8n.
 // (n8n wird dadurch für die App überflüssig.)
 
-// Datei -> reines Base64 (ohne data:-Präfix) für JSON-Uploads.
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const s = String(reader.result || '');
-      const comma = s.indexOf(',');
-      resolve(comma >= 0 ? s.slice(comma + 1) : s);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
+// Dateien für JSON-Uploads (Base64, Fotos verkleinert): src/upload.ts
 
 // Canvas auf den tatsächlich bemalten Bereich zuschneiden (kein leerer Rand),
 // damit das PNG später proportional klein in die Box passt. null = leer.
@@ -1002,14 +992,14 @@ export default function App() {
     setIsLoggingIn(true);
     try {
       const res = await fetch('/api/patient-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'L' + fullName, code: loginCode }) });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (data.status === "success" && data.patientId && data.token) {
         localStorage.setItem('active_patient_id', data.patientId);
         localStorage.setItem('active_token', data.token);
         setPatientId(data.patientId);
         setToken(data.token);
       } else { 
-          setLoginError("Das eingegebene Passwort ist falsch"); 
+          setLoginError(anmeldeFehlerText(res.status, data && data.message, 'klient')); // gesperrt / Störung / falsch (src/anmeldung.ts)
       }
     } catch (e) { setLoginError("Verbindungsfehler beim Login."); } finally { setIsLoggingIn(false); }
   };
@@ -1184,6 +1174,12 @@ export default function App() {
     setTasks(prev => prev.map(t => t.id === id ? { ...t, done: !currentStatus } : t));
     try {
       const res = await fetchWithTimeout('/api/update-task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id, done: !currentStatus, token: token }) });
+      if (res.status === 404) { // inzwischen vom Büro gelöscht
+        setTasks(prev => prev.filter(t => t.id !== id));
+        alert('Diese Aufgabe gibt es nicht mehr. Die Ansicht wird aktualisiert.');
+        fetchData(true);
+        return;
+      }
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         throw new Error(`Server antwortete mit ${res.status}: ${text}`);
@@ -1202,9 +1198,9 @@ export default function App() {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: token, typ: 'Termin_bestatigen', recordId: recordId }),
         });
-        if (res.status === 409) { // inzwischen vom Büro abgesagt (api/service-submit.js): verständlich melden, neu laden
+        if (res.status === 409 || res.status === 404) { // inzwischen abgesagt bzw. gelöscht: verständlich melden, neu laden
             setConfirmedTermine(prev => prev.filter(id => id !== recordId));
-            alert('Dieser Termin wurde inzwischen abgesagt.');
+            alert(res.status === 409 ? 'Dieser Termin wurde inzwischen abgesagt.' : 'Diesen Termin gibt es nicht mehr. Die Ansicht wird aktualisiert.');
             fetchData(true);
             return;
         }
@@ -1232,9 +1228,9 @@ export default function App() {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: token, typ: 'Terminverschiebung', recordId: recordId, nachricht: nachricht }),
         });
-        if (res.status === 409) { // inzwischen vom Büro abgesagt (api/service-submit.js): verständlich melden, neu laden
+        if (res.status === 409 || res.status === 404) { // inzwischen abgesagt bzw. gelöscht: verständlich melden, neu laden
             setPendingChanges(prev => prev.filter(id => id !== recordId));
-            alert('Dieser Termin wurde inzwischen abgesagt.');
+            alert(res.status === 409 ? 'Dieser Termin wurde inzwischen abgesagt.' : 'Diesen Termin gibt es nicht mehr. Die Ansicht wird aktualisiert.');
             fetchData(true);
             setIsSending(false);
             return;
@@ -1281,7 +1277,9 @@ export default function App() {
             throw new Error(`Server antwortete mit ${res.status}: ${text}`);
         }
         setActiveModal(null);
-        setSentStatus('success');
+        // Kein „success“: der Stand bliebe sonst stehen und der Upload-Knopf zeigte „Erfolgreich!“, der
+        // Urlaub-Knopf „Eingetragen!“, bevor dort etwas gesendet wurde (Gesamtprüfung 29.11.2026).
+        setSentStatus('idle');
         alert('Ihre Terminanfrage wurde übermittelt. Der Pflegedienst meldet sich bei Ihnen und trägt den Termin dann ein.');
       } catch (err: any) {
           console.error('Fehler bei Terminanfrage:', err);
@@ -1294,36 +1292,41 @@ export default function App() {
   const submitData = async (type: string, payload: string) => {
     setIsSending(true);
     try {
-      let res: Response;
       if (activeModal === 'upload' && selectedFiles.length > 0) {
-          // Datei als Base64 per JSON an die Vercel-Funktion (kein n8n mehr).
-          const file = selectedFiles[0];
-          const fileBase64 = await fileToBase64(file);
-          res = await fetchWithTimeout('/api/upload-document', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                token: token, typ: type.replace('-Upload', ''),
-                filename: file.name || 'Dokument.pdf',
-                mimeType: file.type || 'application/pdf',
-                fileBase64,
-              }),
-          }, 60000);
+          // ALLE ausgewählten Dateien senden (vorher nur die erste), je Datei ein Dokument. Fotos werden vorher
+          // verkleinert - Handyfotos lagen sonst über der 4,5-MB-Grenze je Anfrage (src/upload.ts).
+          const anzahl = selectedFiles.length;
+          for (let i = 0; i < anzahl; i++) {
+              const datei = await dateiVorbereiten(selectedFiles[i]);
+              const res = await fetchWithTimeout('/api/upload-document', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    token: token, typ: type.replace('-Upload', ''),
+                    filename: datei.name, mimeType: datei.type, fileBase64: datei.base64,
+                  }),
+              }, 60000);
+              if (!res.ok) {
+                  const text = await res.text().catch(() => '');
+                  const grund = res.status === 413 ? ZU_GROSS_TEXT : `Fehler beim Absenden (Server antwortete mit ${res.status}). ${text.slice(0, 120)}`;
+                  throw new UploadFehler(i > 0 ? `${i} von ${anzahl} Dateien wurden gesendet. ${grund}` : grund);
+              }
+          }
       } else {
-          res = await fetchWithTimeout('/api/service-submit', {
+          const res = await fetchWithTimeout('/api/service-submit', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ token: token, typ: type, nachricht: payload }),
           });
-      }
-      if (!res.ok) {
-          const text = await res.text().catch(() => '');
-          throw new Error(`Server antwortete mit ${res.status}: ${text}`);
+          if (!res.ok) {
+              const text = await res.text().catch(() => '');
+              throw new Error(`Server antwortete mit ${res.status}: ${text}`);
+          }
       }
       setSentStatus('success');
       setTimeout(() => { if (activeModal === 'upload') setActiveModal('folder'); else setActiveModal(null); setSentStatus('idle'); setUrlaubStart(""); setUrlaubEnde(""); setSelectedFiles([]); fetchData(true); }, 1500);
     } catch (err: any) {
       console.error('Fehler beim Absenden:', err);
       setSentStatus('error');
-      alert('Fehler beim Absenden: ' + err.message);
+      alert(err instanceof UploadFehler ? err.message : 'Fehler beim Absenden: ' + err.message);
     }
     setIsSending(false);
   };
@@ -1344,7 +1347,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: fullName, code: loginCode })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (data.status === "success" && data.mitarbeiterId) {
         localStorage.setItem('active_mitarbeiter_id', data.mitarbeiterId);
         localStorage.setItem('active_mitarbeiter_name', data.name || '');
@@ -1353,7 +1356,7 @@ export default function App() {
         setMitarbeiterName(data.name || '');
         setMitarbeiterToken(data.token || null);
       } else {
-        setLoginError("Name oder Code nicht korrekt");
+        setLoginError(anmeldeFehlerText(res.status, data && data.message, 'mitarbeiter')); // gesperrt / Störung / falsch (src/anmeldung.ts)
       }
     } catch (e) {
       setLoginError("Verbindungsfehler beim Login.");
@@ -1949,11 +1952,11 @@ export default function App() {
     <div className="min-h-screen bg-white pb-32">
       {/* Neue Version: erscheint nur, wenn die App nicht von selbst neu starten konnte (src/version.ts) */}
       {newVersion && <NeueVersionHinweis />}
-      <header className="py-4 px-6 bg-[#dccfbc] text-white flex justify-between items-center shadow-sm">
-        <img src={LOGO_WEISS_URL} onError={logoErsatz} alt="Logo" className="h-11" />
-        <div className="flex items-center gap-3">
-          <p className="text-xs font-bold italic">{mitarbeiterName}</p>
-          <button onClick={() => fetchMitarbeiterTermine(false, true)} className={`bg-white/20 p-3 rounded-full ${mitarbeiterLoading ? 'animate-spin' : ''}`}><RefreshCw size={20}/></button>
+      <header className="py-4 px-4 min-[375px]:px-6 gap-2 bg-[#dccfbc] text-white flex justify-between items-center shadow-sm">
+        <img src={LOGO_WEISS_URL} onError={logoErsatz} alt="Logo" className="h-9 min-[375px]:h-11 w-auto shrink-0" />
+        <div className="flex items-center gap-2 min-[375px]:gap-3 min-w-0">
+          <p className="hidden min-[375px]:block text-xs font-bold italic truncate max-w-[7rem]">{mitarbeiterName}</p>
+          <button onClick={() => fetchMitarbeiterTermine(false, true)} className={`bg-white/20 p-3 rounded-full shrink-0 ${mitarbeiterLoading ? 'animate-spin' : ''}`}><RefreshCw size={20}/></button>
           <button onClick={async () => { await pushVomKontoLoesen(mitarbeiterToken || localStorage.getItem('active_mitarbeiter_token')); /* Gerät bekommt keine Pushs dieses Kontos mehr */ localStorage.removeItem('active_mitarbeiter_id'); localStorage.removeItem('active_mitarbeiter_name'); localStorage.removeItem('active_mitarbeiter_token'); setMitarbeiterId(null); setMitarbeiterName(''); setMitarbeiterToken(null); setLoginMode('select'); window.location.reload(); /* Neustart leert alle Daten im Speicher (geteilte Geräte) */ }} className="bg-white/20 p-3 rounded-full"><LogOut size={20}/></button>
         </div>
       </header>
@@ -2611,7 +2614,7 @@ export default function App() {
                         {/* RECHTS: Markierung + Status-Label */}
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           {markePill(marke)}
-                          <p style={{ color: badge.color }} className="text-[9px] font-black uppercase tracking-wider text-right max-w-[80px] leading-tight">{badge.text}</p>
+                          <p style={{ color: badge.color }} className="text-[9px] font-black uppercase tracking-wider text-right max-w-[80px] leading-tight break-words hyphens-auto">{badge.text}</p>
                         </div>
                       </div>
                     </div>
@@ -2969,12 +2972,12 @@ export default function App() {
             <div className="space-y-3">
                 {contactData.map((c: any, i: number) => { 
                     return (
-                        <div key={i} className="bg-white rounded-[2rem] p-4 flex items-center justify-between shadow-sm border border-gray-100">
-                            <div className="flex items-center gap-4">
-                                <div className="w-12 h-12 bg-[#F9F7F4] rounded-2xl flex items-center justify-center font-black text-[#dccfbc] text-lg">{unbox(getValue(c, 'Name') || "?")[0]}</div>
-                                <div className="text-left"><p className="font-black text-lg leading-tight">{getValue(c, 'Name')}</p><p className="text-[10px] font-bold text-gray-400 uppercase">{getValue(c, 'Rolle/Funktion')}</p></div>
+                        <div key={i} className="bg-white rounded-[2rem] p-4 flex items-center justify-between gap-3 shadow-sm border border-gray-100">
+                            <div className="flex items-center gap-4 min-w-0">
+                                <div className="w-12 h-12 shrink-0 bg-[#F9F7F4] rounded-2xl flex items-center justify-center font-black text-[#dccfbc] text-lg">{unbox(getValue(c, 'Name') || "?")[0]}</div>
+                                <div className="text-left min-w-0"><p className="font-black text-lg leading-tight break-words">{getValue(c, 'Name')}</p><p className="text-[10px] font-bold text-gray-400 uppercase">{getValue(c, 'Rolle/Funktion')}</p></div>
                             </div>
-                            {getValue(c, 'Telefon') && <a href={`tel:${getValue(c, 'Telefon')}`} className="bg-[#dccfbc]/10 p-3 rounded-full text-[#b5a48b]"><Phone size={20} fill="#b5a48b" /></a>}
+                            {getValue(c, 'Telefon') && <a href={`tel:${getValue(c, 'Telefon')}`} className="bg-[#dccfbc]/10 p-3 rounded-full text-[#b5a48b] shrink-0"><Phone size={20} fill="#b5a48b" /></a>}
                         </div>
                     );
                 })}
@@ -3177,12 +3180,15 @@ export default function App() {
             </div>
             <div className="space-y-2">
                 <label className="text-[10px] font-black uppercase text-[#b5a48b]">Bis wann</label>
-                <div className="bg-[#F9F7F4] p-2 rounded-2xl flex items-center px-4"><CalendarIcon size={20} className="text-gray-400 mr-3"/><input type="date" value={urlaubEnde} onChange={(e)=>setUrlaubEnde(e.target.value)} className="bg-transparent w-full p-2 outline-none font-bold" style={{ colorScheme: 'light' }} /></div>
+                <div className="bg-[#F9F7F4] p-2 rounded-2xl flex items-center px-4"><CalendarIcon size={20} className="text-gray-400 mr-3"/><input type="date" value={urlaubEnde} min={urlaubStart || undefined} onChange={(e)=>setUrlaubEnde(e.target.value)} className="bg-transparent w-full p-2 outline-none font-bold" style={{ colorScheme: 'light' }} /></div>
             </div>
-            <button onClick={() => submitData('Urlaubsmeldung', `Urlaub von ${formatDate(urlaubStart)} bis ${formatDate(urlaubEnde)}`)} disabled={isSending || !urlaubStart || !urlaubEnde} className="w-full bg-[#b5a48b] text-white py-5 rounded-2xl font-black uppercase shadow-lg disabled:opacity-50 active:scale-95 transition-all flex items-center justify-center gap-3">
+            <button onClick={() => submitData('Urlaubsmeldung', `Urlaub von ${formatDate(urlaubStart)} bis ${formatDate(urlaubEnde)}`)} disabled={isSending || !urlaubStart || !urlaubEnde || urlaubEnde < urlaubStart} className="w-full bg-[#b5a48b] text-white py-5 rounded-2xl font-black uppercase shadow-lg disabled:opacity-50 active:scale-95 transition-all flex items-center justify-center gap-3">
                 {isSending ? <RefreshCw className="animate-spin" /> : <Send size={18} />} <span>{sentStatus === 'success' ? 'Eingetragen!' : 'Eintragen'}</span>
             </button>
         </div>
+        {urlaubStart && urlaubEnde && urlaubEnde < urlaubStart && (
+            <p role="alert" className="text-sm font-bold text-[#993C1D] text-center px-6">„Bis wann“ liegt vor „Von wann“ – bitte das Datum prüfen.</p>
+        )}
         <p className="text-[10px] text-gray-300 text-center px-10">Hinweis: Einsätze pausieren in diesem Zeitraum.</p>
     </div>
   );
@@ -3392,7 +3398,7 @@ export default function App() {
 
                     {/* Upload dezent, unter der Liste (nur falls der Patient selbst etwas einreicht) */}
                     <div className="mt-8 flex flex-col items-center">
-                        <button onClick={() => setActiveModal('upload')} className="flex items-center gap-2 text-sm text-[#b5a48b] border border-[#e0dccf] px-4 py-2 rounded-full active:scale-95 transition-all">
+                        <button onClick={() => { setSentStatus('idle'); setActiveModal('upload'); }} className="flex items-center gap-2 text-sm text-[#b5a48b] border border-[#e0dccf] px-4 py-2 rounded-full active:scale-95 transition-all">
                             <Plus size={16}/> Eigenes Dokument hochladen
                         </button>
                         <p className="text-xs text-gray-400 mt-2 text-center">Nur nötig, falls Sie selbst etwas einreichen möchten.</p>

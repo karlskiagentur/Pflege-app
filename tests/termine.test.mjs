@@ -97,7 +97,7 @@ test('App.tsx: Planer nutzt src/termine.ts – Knöpfe bei Anfrage, Hinweis „a
   assert.ok(!planer.includes("getValue(b, 'Status') === \"Anfrage\""));
   assert.ok(!app.includes("if (status === 'Anfrage' || status === 'Änderungswunsch') return true;"));
   // 409 vom Server: verständlicher Hinweis statt technischer Fehlermeldung
-  assert.equal(app.split("alert('Dieser Termin wurde inzwischen abgesagt.');").length - 1, 2, 'Bestätigen und Ändern');
+  assert.equal(app.split("alert(res.status === 409 ? 'Dieser Termin wurde inzwischen abgesagt.'").length - 1, 2, 'Bestätigen und Ändern');
 });
 
 // ---------------------------------------------------------------- /api/service-submit
