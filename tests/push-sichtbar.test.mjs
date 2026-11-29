@@ -187,6 +187,25 @@ test('Termin-Freigabe: Klient bekommt seinen Text, der Mitarbeiter einen eigenen
   assert.deepEqual(log.patches.map((p) => p.fields), [{ Push_senden: 'Gesendet' }]);
 });
 
+test('Termin-Freigabe mit Status „Anfrage“: Der Klient wird um eine Antwort gebeten (Meldung 29.11.2026)', async () => {
+  pushes.length = 0;
+  const log = welt({ besuch: einsatz({ Push_senden: 'Senden', Status: 'Anfrage' }) });
+  const res = await senden('besuch', 'recBesPushTest001');
+  assert.equal(res.body.status, 'ok');
+  const kl = pushes.find((p) => p.endpoint.endsWith('/pat'));
+  assert.equal(kl.body, 'Terminanfrage: "Grundpflege" am 03.11.2026, 08:00. Bitte in der App bestätigen oder ändern.');
+  assert.equal(kl.ziel, 'termine', 'öffnet den Besuchs-Planer mit den Knöpfen');
+  assert.equal(pushes.find((p) => p.endpoint.endsWith('/ma1')).title, 'Neuer Einsatz', 'Text für den Mitarbeiter unverändert');
+  assert.deepEqual(log.patches.map((p) => p.fields), [{ Push_senden: 'Gesendet' }]);
+  // „Geplant“ und „Bestätigt“ bleiben „Neuer Termin“
+  for (const status of ['Geplant', 'Bestätigt']) {
+    pushes.length = 0;
+    welt({ besuch: einsatz({ Push_senden: 'Senden', Status: status }) });
+    await senden('besuch', 'recBesPushTest001');
+    assert.equal(pushes.find((p) => p.endpoint.endsWith('/pat')).body, 'Neuer Termin: "Grundpflege" am 03.11.2026, 08:00', status);
+  }
+});
+
 test('Sommerzeit: Klient und Mitarbeiter bekommen die deutsche Uhrzeit (UTC+2), auch bei der Absage', async () => {
   pushes.length = 0;
   const sommer = { Uhrzeit: '2026-07-01T06:30:00.000Z', Datum: '2026-07-01', Von: '08:30' };
