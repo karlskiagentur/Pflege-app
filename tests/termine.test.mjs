@@ -116,7 +116,9 @@ function server(besuch) {
   });
   return log;
 }
-const besuch = (felder) => ({ id: 'recBesuchTermin01', fields: { 'Tätigkeit': 'Grundpflege', Datum: '2026-12-01', PatientID_live: [PAT.id], ...felder } });
+// Vom Büro freigegeben („Gesendet“): Nur solche künftigen Termine sieht der Klient und kann darauf antworten
+// (api/_freigabe.js, tests/klient-freigabe.test.mjs).
+const besuch = (felder) => ({ id: 'recBesuchTermin01', fields: { 'Tätigkeit': 'Grundpflege', Datum: '2026-12-01', PatientID_live: [PAT.id], Push_senden: 'Gesendet', ...felder } });
 async function senden(body) {
   const res = antwortObjekt();
   await serviceSubmit(anfrage({ method: 'POST', token: TOKEN, body: { recordId: 'recBesuchTermin01', ...body } }), res);

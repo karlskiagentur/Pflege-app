@@ -1,6 +1,7 @@
 import { airtable, fetchAll, sendError, reportError, esc, readToken, handledPreflight, ohneDruckLinks, TABLES } from './_lib.js';
 import { mitteilungenFuer } from './_mitteilungen.js';
 import { ohneLohnFelder } from './_abrechnung.js';
+import { fuerKlientSichtbar, heuteBerlin } from './_freigabe.js';
 
 // Datensparsamkeit: Diese Felder braucht die Klienten-App nicht (keine Anzeige, keine Logik).
 // Sie bleiben in Airtable unverändert, werden aber nicht mehr an das Endgerät übertragen.
@@ -108,13 +109,18 @@ export default async function handler(req, res) {
     // Vor der Antwort abschließen: Serverless-Funktionen werden nach der Antwort eingefroren.
     await aktivitaet;
 
+    // Künftige Einsätze erst nach der Freigabe durch das Büro („Push senden“ auf „Senden“, api/_freigabe.js,
+    // Vorgabe Karl 30.11.2026): Vorher sind sie Planung und gehen gar nicht erst an das Gerät des Klienten.
+    // Heutige und vergangene Einsätze bleiben wie bisher sichtbar.
+    const heute = heuteBerlin();
+
     // Format exakt wie der bisherige Aggregator get_full_app_data (nur ohne interne Felder)
     res.status(200).json({
       data: {
         patienten_daten: ohneFelder(patient, [...INTERNE_FELDER.patient, ...vollNameFelder(patient)]),
         kontakte,
         // Sperrliste + Schutznetz für Druck-Links (auch unter anderem Feldnamen)
-        besuche: besuche.map((b) => ohneDruckLinks(ohneFelder(b, [
+        besuche: besuche.filter((b) => fuerKlientSichtbar(b && b.fields, heute)).map((b) => ohneDruckLinks(ohneFelder(b, [
           ...INTERNE_FELDER.besuch, ...NUR_MITARBEITER_FELDER.besuch, ...ohneLohnFelder(b && b.fields),
         ]))),
         tasks,
