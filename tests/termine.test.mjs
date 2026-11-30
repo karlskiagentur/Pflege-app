@@ -97,7 +97,7 @@ test('App.tsx: Planer nutzt src/termine.ts – Knöpfe bei Anfrage, Hinweis „a
   assert.ok(!planer.includes("getValue(b, 'Status') === \"Anfrage\""));
   assert.ok(!app.includes("if (status === 'Anfrage' || status === 'Änderungswunsch') return true;"));
   // 409 vom Server: verständlicher Hinweis statt technischer Fehlermeldung
-  assert.equal(app.split("alert('Dieser Termin wurde inzwischen abgesagt.');").length - 1, 2, 'Bestätigen und Ändern');
+  assert.equal(app.split("alert(res.status === 409 ? 'Dieser Termin wurde inzwischen abgesagt.'").length - 1, 2, 'Bestätigen und Ändern');
 });
 
 // ---------------------------------------------------------------- /api/service-submit
@@ -116,7 +116,9 @@ function server(besuch) {
   });
   return log;
 }
-const besuch = (felder) => ({ id: 'recBesuchTermin01', fields: { 'Tätigkeit': 'Grundpflege', Datum: '2026-12-01', PatientID_live: [PAT.id], ...felder } });
+// Vom Büro freigegeben („Gesendet“): Nur solche künftigen Termine sieht der Klient und kann darauf antworten
+// (api/_freigabe.js, tests/klient-freigabe.test.mjs).
+const besuch = (felder) => ({ id: 'recBesuchTermin01', fields: { 'Tätigkeit': 'Grundpflege', Datum: '2026-12-01', PatientID_live: [PAT.id], Push_senden: 'Gesendet', ...felder } });
 async function senden(body) {
   const res = antwortObjekt();
   await serviceSubmit(anfrage({ method: 'POST', token: TOKEN, body: { recordId: 'recBesuchTermin01', ...body } }), res);

@@ -20,7 +20,9 @@ import { fuerMitarbeiterSichtbar, heuteBerlin } from './_freigabe.js';
 // Ansicht, in der der Inhalt steht. Inhalte kommen immer aus dem Datensatz, nie aus dem
 // Aufruf - und jeder Typ hat eine eigene Sperre gegen wiederholtes Auslösen.
 
-// Gleiche VAPID/web-push-Konfiguration wie api/send-push (gleiche Env-Variablen)
+// VAPID/web-push-Konfiguration (Env VAPID_PRIVATE_KEY). Pushs gehen nur über diese Route und api/_push.js:
+// Inhalte immer aus dem Datensatz. Die früheren Relays /api/send-push und /api/send-push-pfleger (ohne
+// Anmeldung, beliebiger Text) sind seit der Gesamtprüfung 29.11.2026 entfernt.
 const VAPID_PUBLIC_KEY =
   'BGsTbCfunMpxOpMNTuMy9S5ERDA1yUi3mYhWa5zkBOXrcCnDxLSaYt4ixweedP7zhP4sOUG3--ZrjssD0W2daFo';
 webpush.setVapidDetails(

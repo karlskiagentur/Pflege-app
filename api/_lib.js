@@ -323,18 +323,28 @@ export function requireKarteKey(req, res) {
   return true;
 }
 
+export const NICHT_MEHR_DA = 'Nicht mehr vorhanden';
+
 function linkedId(val) {
   return Array.isArray(val) ? val[0] : val;
 }
 
 // Lädt den Record und prüft, dass PatientID_live == eingeloggter Patient.
-// Schickt sonst 403 und gibt null zurück (IDOR-Schutz).
+// Schickt sonst 403 (fremd) bzw. 404 (gelöscht) und gibt null zurück (IDOR-Schutz).
 export async function ownOr403(res, table, recordId, patientRecId) {
   if (!/^rec[A-Za-z0-9]{14,}$/.test(String(recordId || ''))) {
     res.status(400).json({ status: 'error', message: 'Ungültige ID' });
     return null;
   }
-  const rec = await airtable(`${table}/${recordId}`);
+  let rec;
+  try {
+    rec = await airtable(`${table}/${recordId}`);
+  } catch (e) {
+    // Inzwischen vom Büro gelöscht (z. B. Termin, Aufgabe, Dokument): kein technischer Fehler, kein Alarm -
+    // die App meldet „nicht mehr vorhanden“ und lädt neu (Gesamtprüfung 29.11.2026).
+    if (e && e.status === 404) { res.status(404).json({ status: 'error', message: NICHT_MEHR_DA }); return null; }
+    throw e;
+  }
   const owner = linkedId(rec.fields && rec.fields.PatientID_live);
   if (!owner || owner !== patientRecId) {
     res.status(403).json({ status: 'error', message: 'Kein Zugriff' });
