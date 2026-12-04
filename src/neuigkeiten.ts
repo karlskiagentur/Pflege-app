@@ -72,6 +72,13 @@ export function einsatzSignatur(t: any): string {
   // maßgeblich ist api/_abrechnung.js (tests/abrechnen-ohne-lohn.test.mjs prüft den Gleichlauf).
   const felder = (t && t.fields) || {};
   if (Object.keys(felder).some((k) => /ohne[\s_-]*lohn/i.test(k) && felder[k] === true)) angaben.push('ohne-lohn');
+  // Hinweis des Büros (Spalte „Hinweis“ im Dienstplan) ebenso nur anhängen, wenn eingetragen: Ein neuer oder
+  // geänderter Hinweis gilt als Änderung („Geändert“), alle übrigen Fingerabdrücke bleiben gleich. Gemerkt wird
+  // wie immer nur der Prüfwert, nie der Text. Feldname und Muster stehen hier als Text; maßgeblich ist
+  // api/_hinweis.js (tests/hinweis.test.mjs prüft den Gleichlauf).
+  const hinweis = Object.keys(felder).filter((k) => /hinweis/i.test(k)).sort()
+    .map((k) => (typeof felder[k] === 'string' ? felder[k].replace(/\r\n?/g, '\n').trim() : '')).filter(Boolean).join('\u0002');
+  if (hinweis) angaben.push(`hinweis:${hinweis}`);
   return `${feld(t, 'Status')}|${pruefwert(angaben.join('\u0001'))}`;
 }
 

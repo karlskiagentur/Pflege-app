@@ -5,7 +5,7 @@ import {
   ChevronRight, Send, Euro, FileCheck, Plane, Play, Plus,
   CheckCircle2, Circle, ChevronDown, ChevronUp, Check, PlusCircle, AlertCircle, History, Bell, AlertTriangle, ExternalLink, Clock,
   Flag, UserX, CalendarX, MoreHorizontal, Download, Eye, PenLine, RotateCcw, MapPin, Navigation,
-  CalendarOff, Thermometer
+  CalendarOff, Thermometer, Info
 } from 'lucide-react';
 
 import { subscribeToPush, isPushSubscribed, subscribeMitarbeiter, VAPID_APP_SERVER_KEY, pushVomKontoLoesen, pushAboUebernehmen } from './push';
@@ -28,6 +28,8 @@ import { bundleAus, maInArbeit, neustartVormerken, reiterMerken, reiterNachNeust
 import { ABWESENHEIT_ARTEN, artVon, statusText, statusFarbe, tageText, vorschauText, eingabeFehler, heuteLokal, type AbwesenheitArt } from './abwesenheit';
 // Besuchs-Planer der Klienten-App: Anfrage des Büros annehmen oder ändern, abgesagte Termine ohne Knöpfe.
 import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero } from './termine';
+// Hinweis des Büros zu einem einzelnen Einsatz (Spalte „Hinweis“ im Dienstplan) – nur Mitarbeiter-App.
+import { einsatzHinweis } from '../api/_hinweis';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
 const START_ZIEL: PushZiel | null = typeof window !== 'undefined' ? zielAusAdresse(window.location.search) : null;
@@ -237,6 +239,28 @@ const ausfallTageSicher = (zeilen: any[]): BezahlterAusfallTag[] => {
   }
 };
 
+// --- HINWEIS DES BÜROS ZUM EINSATZ (Spalte „Hinweis“ im Dienstplan, Wunsch Geschäftsleitung 04.12.2026) ---
+// Infos oder besondere Anweisungen zu genau diesem Einsatz. Steht auf jeder Einsatzkarte der Mitarbeiter-App
+// direkt unter den Klientendaten (Übersicht, Tagesplan, „Demnächst“) – über die ganze Kartenbreite, damit der
+// Text auch auf schmalen Bildschirmen (320 px) gut lesbar bleibt. Ohne Hinweis erscheint nichts.
+// Trägt das Büro an einer Abwesenheits-Zeile (Urlaub, Krank …) einen Hinweis ein, steht er auf deren Karte –
+// kein Text des Büros darf stillschweigend verloren gehen.
+// Klienten bekommen den Hinweis nie (api/app-data.js entfernt die Spalte; Feld und Regel: api/_hinweis.js).
+// Lange Texte und lange Wörter brechen um – die Karte wird höher, nie breiter. Die Schriftfarbe ist so dunkel
+// gewählt, dass der Text auch auf den blasseren Karten unter „Demnächst“ (75 % Deckkraft) gut lesbar bleibt.
+function EinsatzHinweis({ t, klein = false, rand = 'mt-3' }: { t: any; klein?: boolean; rand?: string }) {
+  const text = einsatzHinweis(t && t.fields ? t.fields : t);
+  if (!text) return null;
+  return (
+    <div className={`flex items-start gap-1.5 rounded-xl bg-[#FFF8E1] border border-[#F2D98B] px-3 py-2 text-left text-[#4A3A00] ${rand}`}>
+      <Info size={klein ? 13 : 14} className="mt-0.5 shrink-0" />
+      <p className={`${klein ? 'text-[13px]' : 'text-sm'} leading-snug whitespace-pre-line min-w-0 [overflow-wrap:anywhere]`}>
+        <span className="font-black">Hinweis: </span>{text}
+      </p>
+    </div>
+  );
+}
+
 function AbwesenheitKarte({ t, kompakt = false, marke = null }: { t: any; kompakt?: boolean; marke?: React.ReactNode }) {
   const art = abwesenheitVon(t);
   const grund = abwesenheitsGrundVon(t);
@@ -269,6 +293,8 @@ function AbwesenheitKarte({ t, kompakt = false, marke = null }: { t: any; kompak
             <p className={`text-[9px] font-black uppercase tracking-wider ${abgesagt ? 'text-[#B5483C]' : 'text-[#335F8F]'}`}>{hinweis}</p>
           </div>
         </div>
+        {/* HINWEIS DES BÜROS: falls es an dieser Zeile einen einträgt – sonst erscheint nichts */}
+        <EinsatzHinweis t={t} klein />
       </div>
     );
   }
@@ -281,6 +307,8 @@ function AbwesenheitKarte({ t, kompakt = false, marke = null }: { t: any; kompak
         {grund && <p className="text-sm text-gray-500 mt-1">{grund}</p>}
         {stunden && <p className="text-sm font-bold text-[#335F8F] mt-1">{stundenLang}</p>}
         <p className="text-sm text-gray-500 mt-3">{abgesagt ? 'Vom Büro abgesagt.' : 'Kein Einsatz – vom Büro eingetragen.'}</p>
+        {/* HINWEIS DES BÜROS: falls es an dieser Zeile einen einträgt – sonst erscheint nichts */}
+        <EinsatzHinweis t={t} />
       </div>
     </div>
   );
@@ -429,6 +457,16 @@ const getEndzeit = (item: any): string => {
   const ende = getValue(item, 'Ende');
   if (ende) return formatTime(ende);
   return '';
+};
+
+// Endzeit für die Zeile „– 16:00“ unter der Anfangszeit (Übersicht und „Demnächst“ der Mitarbeiter-App): nur mit
+// Anfangszeit und nur, wenn das Ende davon abweicht. „08:00 – 08:00“ wäre keine Zeitspanne (Einsatz ohne geplante
+// Dauer) – dann bleibt es bei der Anfangszeit allein, wie bisher.
+const getEndzeitZeile = (item: any): string => {
+  const start = getValue(item, 'Uhrzeit');
+  if (!start) return '';
+  const ende = getEndzeit(item);
+  return ende && ende !== formatTime(start) ? ende : '';
 };
 
 const formatDauer = (raw: any) => {
@@ -2027,25 +2065,35 @@ export default function App() {
                     : isAbgesagt ? { cls: 'bg-[#F8E8E6] border border-[#E5B8B2] border-l-4 border-l-[#B5483C] shadow-none', label: 'ABGESAGT', labelCls: 'text-[#B5483C]' }
                     : status === 'Änderungswunsch' ? { cls: 'bg-white border-2 border-[#D85A30]', label: 'ÄNDERUNG', labelCls: 'text-[#993C1D]' }
                     : { cls: 'bg-[#FAF5EE] border border-[#E8DCC8] shadow-sm', label: (status || 'GEPLANT').toUpperCase(), labelCls: 'text-gray-400' };
+                  const endzeit = getEndzeitZeile(t);
                   return (
-                    <div key={t.id} className={`rounded-2xl p-4 flex items-center gap-3 ${tile.cls}`}>
-                      <p className="text-sm font-bold text-gray-700 min-w-[44px]">{formatTime(getValue(t, 'Uhrzeit'))}</p>
-                      <div className="flex-1 text-left">
-                        <p className={`text-sm font-black ${isAbgesagt ? 'line-through text-gray-400' : 'text-[#3A3A3A]'}`}>{getValueOr(t, 'Tätigkeit', 'Unterstützung')}</p>
-                        <p className={`text-xs ${isAbgesagt ? 'line-through text-gray-400' : 'text-gray-500'}`}>{getValue(t, 'Patient_Name')}</p>
-                        {getValue(t, 'Adresse_Klient') && (
-                          <a href={mapsUrl(getValue(t, 'Adresse_Klient'))} target="_blank" rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex items-start gap-1 mt-1 text-[#0F6E56] active:opacity-60">
-                            <MapPin size={12} className="mt-0.5 shrink-0" />
-                            <span className="text-xs underline decoration-dotted leading-snug">{getValue(t, 'Adresse_Klient')}</span>
-                          </a>
-                        )}
+                    <div key={t.id} className={`rounded-2xl p-4 ${tile.cls}`}>
+                      <div className="flex items-center gap-3">
+                        {/* LINKS: Zeitspanne von – bis (ohne Endzeit: nur Start, wie bisher). „w-0 min-w-full“: Die Endzeit
+                            macht die Spalte nie breiter – alles rechts davon steht in jeder Schrift exakt wie bisher. */}
+                        <div className="min-w-[44px]">
+                          <p className="text-sm font-bold text-gray-700">{formatTime(getValue(t, 'Uhrzeit'))}</p>
+                          {endzeit && <p className="w-0 min-w-full text-xs font-bold text-gray-500 whitespace-nowrap">– {endzeit}</p>}
+                        </div>
+                        <div className="flex-1 text-left">
+                          <p className={`text-sm font-black ${isAbgesagt ? 'line-through text-gray-400' : 'text-[#3A3A3A]'}`}>{getValueOr(t, 'Tätigkeit', 'Unterstützung')}</p>
+                          <p className={`text-xs ${isAbgesagt ? 'line-through text-gray-400' : 'text-gray-500'}`}>{getValue(t, 'Patient_Name')}</p>
+                          {getValue(t, 'Adresse_Klient') && (
+                            <a href={mapsUrl(getValue(t, 'Adresse_Klient'))} target="_blank" rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-start gap-1 mt-1 text-[#0F6E56] active:opacity-60">
+                              <MapPin size={12} className="mt-0.5 shrink-0" />
+                              <span className="text-xs underline decoration-dotted leading-snug">{getValue(t, 'Adresse_Klient')}</span>
+                            </a>
+                          )}
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          {markePill(planMarken[t.id])}
+                          <span className={`text-[10px] font-black uppercase ${tile.labelCls}`}>{tile.label}</span>
+                        </div>
                       </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0">
-                        {markePill(planMarken[t.id])}
-                        <span className={`text-[10px] font-black uppercase ${tile.labelCls}`}>{tile.label}</span>
-                      </div>
+                      {/* HINWEIS DES BÜROS: unter den Klientendaten, über die ganze Kartenbreite */}
+                      <EinsatzHinweis t={t} klein />
                     </div>
                   );
                 })}
@@ -2515,6 +2563,8 @@ export default function App() {
                         )}
                       </div>
                     </div>
+                    {/* HINWEIS DES BÜROS: unter den Klientendaten, über die ganze Kartenbreite */}
+                    <EinsatzHinweis t={t} rand="mx-6 -mt-2 mb-5" />
                     {/* STATUS-BALKEN */}
                     <div style={{ backgroundColor: badge.bg, color: badge.color }} className="py-3 text-center font-black uppercase text-[10px] tracking-wider flex items-center justify-center gap-2">
                       {renderBadgeIcon(badge.icon)}
@@ -2590,13 +2640,15 @@ export default function App() {
                   const datumOben = new Date(getValue(t, 'Uhrzeit')).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric' });
                   const badge = getStatusBadge(t);
                   const marke = planMarken[t.id];
+                  const endzeit = getEndzeitZeile(t);
                   return (
                     <div key={t.id} className={`rounded-[1.5rem] p-4 mb-2 ${marke ? 'bg-white border-2 border-[#F5C27A]' : 'bg-[#F9F7F4] border border-gray-100 opacity-75'}`}>
                       <div className="flex items-center gap-3">
-                        {/* LINKS: Datum + Uhrzeit */}
+                        {/* LINKS: Datum + Zeitspanne von – bis (ohne Endzeit: nur Start, wie bisher) */}
                         <div className="text-center min-w-[52px]">
                           <p className="text-[13px] text-gray-500">{datumOben}</p>
                           <p className="text-[13px] text-gray-500">{formatTime(getValue(t, 'Uhrzeit'))}</p>
+                          {endzeit && <p className="text-[13px] text-gray-500 whitespace-nowrap">– {endzeit}</p>}
                         </div>
                         {/* MITTE: Inhalt */}
                         <div className="flex-1 border-l border-gray-200 pl-3 text-left">
@@ -2617,6 +2669,8 @@ export default function App() {
                           <p style={{ color: badge.color }} className="text-[9px] font-black uppercase tracking-wider text-right max-w-[80px] leading-tight break-words hyphens-auto">{badge.text}</p>
                         </div>
                       </div>
+                      {/* HINWEIS DES BÜROS: unter den Klientendaten, über die ganze Kartenbreite */}
+                      <EinsatzHinweis t={t} klein />
                     </div>
                   );
                 })}

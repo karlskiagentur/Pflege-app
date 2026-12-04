@@ -2,6 +2,7 @@ import { airtable, fetchAll, sendError, reportError, esc, readToken, handledPref
 import { mitteilungenFuer } from './_mitteilungen.js';
 import { ohneLohnFelder } from './_abrechnung.js';
 import { fuerKlientSichtbar, heuteBerlin } from './_freigabe.js';
+import { hinweisFelder } from './_hinweis.js';
 
 // Datensparsamkeit: Diese Felder braucht die Klienten-App nicht (keine Anzeige, keine Logik).
 // Sie bleiben in Airtable unverändert, werden aber nicht mehr an das Endgerät übertragen.
@@ -40,6 +41,11 @@ export const NUR_MITARBEITER_FELDER = {
 // Arbeitszeit der Pflegekraft. Sie geht NIE an Klienten – entfernt wird die Spalte über ihren Namen
 // und über das Muster „ohne Lohn“ (auch nach einer Umbenennung): ohneLohnFelder in _abrechnung.js.
 // Die Mitarbeiter-App bekommt sie über /api/ma-termine (dort steht „Ohne Zeiterfassung“).
+
+// „Hinweis“ (Spalte im Dienstplan, Wunsch der Geschäftsleitung 04.12.2026): Infos oder besondere Anweisungen des
+// Büros für die Pflegekraft zu einem einzelnen Einsatz. Sie gehen NIE an Klienten – entfernt wird die Spalte über
+// ihren Namen und über das Muster „Hinweis“ (auch nach einer Umbenennung): hinweisFelder in _hinweis.js.
+// Die Mitarbeiter-App bekommt sie über /api/ma-termine und zeigt sie unter Klient und Adresse.
 
 // Zweite Sicherung für den vollständigen Klientennamen (Wochendienstplan): Jedes Feld, dessen
 // Name auf „vollständig“ passt, wird entfernt – auch wenn es in Airtable umbenannt wurde oder
@@ -122,6 +128,7 @@ export default async function handler(req, res) {
         // Sperrliste + Schutznetz für Druck-Links (auch unter anderem Feldnamen)
         besuche: besuche.filter((b) => fuerKlientSichtbar(b && b.fields, heute)).map((b) => ohneDruckLinks(ohneFelder(b, [
           ...INTERNE_FELDER.besuch, ...NUR_MITARBEITER_FELDER.besuch, ...ohneLohnFelder(b && b.fields),
+          ...hinweisFelder(b && b.fields),
         ]))),
         tasks,
         dokumente: dokumente.map((d) => ohneFelder(d, INTERNE_FELDER.dokument)),
