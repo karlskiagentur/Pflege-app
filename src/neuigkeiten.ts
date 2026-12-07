@@ -72,11 +72,13 @@ export function einsatzSignatur(t: any): string {
   // maßgeblich ist api/_abrechnung.js (tests/abrechnen-ohne-lohn.test.mjs prüft den Gleichlauf).
   const felder = (t && t.fields) || {};
   if (Object.keys(felder).some((k) => /ohne[\s_-]*lohn/i.test(k) && felder[k] === true)) angaben.push('ohne-lohn');
-  // Hinweis des Büros (Spalte „Hinweis“ im Dienstplan) ebenso nur anhängen, wenn eingetragen: Ein neuer oder
-  // geänderter Hinweis gilt als Änderung („Geändert“), alle übrigen Fingerabdrücke bleiben gleich. Gemerkt wird
-  // wie immer nur der Prüfwert, nie der Text. Feldname und Muster stehen hier als Text; maßgeblich ist
-  // api/_hinweis.js (tests/hinweis.test.mjs prüft den Gleichlauf).
-  const hinweis = Object.keys(felder).filter((k) => /hinweis/i.test(k)).sort()
+  // Einsatzhinweis des Büros (Spalte am Einsatz im Dienstplan) ebenso nur anhängen, wenn eingetragen: Ein neuer
+  // oder geänderter Einsatzhinweis gilt als Änderung („Geändert“), alle übrigen Fingerabdrücke bleiben gleich.
+  // Der Kundenhinweis (dauerhaft, beim Klienten hinterlegt) zählt bewusst NICHT: Er hängt an jedem Einsatz des
+  // Klienten – eine Änderung dort würde sonst alle seine Einsätze auf einmal als „Geändert“ markieren.
+  // Gemerkt wird wie immer nur der Prüfwert, nie der Text. Feldnamen und Muster stehen hier als Text; maßgeblich
+  // ist api/_hinweis.js (tests/hinweis.test.mjs prüft den Gleichlauf).
+  const hinweis = Object.keys(felder).filter((k) => /hinweis/i.test(k) && !/kunde|klient|patient/i.test(k)).sort()
     .map((k) => (typeof felder[k] === 'string' ? felder[k].replace(/\r\n?/g, '\n').trim() : '')).filter(Boolean).join('\u0002');
   if (hinweis) angaben.push(`hinweis:${hinweis}`);
   return `${feld(t, 'Status')}|${pruefwert(angaben.join('\u0001'))}`;
