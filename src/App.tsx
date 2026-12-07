@@ -5,7 +5,7 @@ import {
   ChevronRight, Send, Euro, FileCheck, Plane, Play, Plus,
   CheckCircle2, Circle, ChevronDown, ChevronUp, Check, PlusCircle, AlertCircle, History, Bell, AlertTriangle, ExternalLink, Clock,
   Flag, UserX, CalendarX, MoreHorizontal, Download, Eye, PenLine, RotateCcw, MapPin, Navigation,
-  CalendarOff, Thermometer, Info
+  CalendarOff, Thermometer, Info, Pin
 } from 'lucide-react';
 
 import { subscribeToPush, isPushSubscribed, subscribeMitarbeiter, VAPID_APP_SERVER_KEY, pushVomKontoLoesen, pushAboUebernehmen } from './push';
@@ -28,8 +28,9 @@ import { bundleAus, maInArbeit, neustartVormerken, reiterMerken, reiterNachNeust
 import { ABWESENHEIT_ARTEN, artVon, statusText, statusFarbe, tageText, vorschauText, eingabeFehler, heuteLokal, type AbwesenheitArt } from './abwesenheit';
 // Besuchs-Planer der Klienten-App: Anfrage des Büros annehmen oder ändern, abgesagte Termine ohne Knöpfe.
 import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero } from './termine';
-// Hinweis des Büros zu einem einzelnen Einsatz (Spalte „Hinweis“ im Dienstplan) – nur Mitarbeiter-App.
-import { einsatzHinweis } from '../api/_hinweis';
+// Hinweise des Büros für die Pflegekraft: Einsatzhinweis (einmalig, am Einsatz) und Kundenhinweis (dauerhaft, beim
+// Klienten) – nur Mitarbeiter-App.
+import { einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient } from '../api/_hinweis';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
 const START_ZIEL: PushZiel | null = typeof window !== 'undefined' ? zielAusAdresse(window.location.search) : null;
@@ -239,24 +240,42 @@ const ausfallTageSicher = (zeilen: any[]): BezahlterAusfallTag[] => {
   }
 };
 
-// --- HINWEIS DES BÜROS ZUM EINSATZ (Spalte „Hinweis“ im Dienstplan, Wunsch Geschäftsleitung 04.12.2026) ---
-// Infos oder besondere Anweisungen zu genau diesem Einsatz. Steht auf jeder Einsatzkarte der Mitarbeiter-App
-// direkt unter den Klientendaten (Übersicht, Tagesplan, „Demnächst“) – über die ganze Kartenbreite, damit der
-// Text auch auf schmalen Bildschirmen (320 px) gut lesbar bleibt. Ohne Hinweis erscheint nichts.
-// Trägt das Büro an einer Abwesenheits-Zeile (Urlaub, Krank …) einen Hinweis ein, steht er auf deren Karte –
+// --- HINWEISE DES BÜROS (Wunsch Geschäftsleitung 04.12. und 07.12.2026) ---
+// Zwei Arten, beide nur für die Pflegekraft (Regel und Feldnamen: api/_hinweis.js):
+//   Kundenhinweis (dauerhaft)  – steht beim Klienten und kommt mit jedem seiner Einsätze, z. B. Stockwerk oder Zugang.
+//                                Ruhiger Kasten, gehört zur Adresse.
+//   Einsatzhinweis (einmalig)  – Spalte am einzelnen Einsatz im Dienstplan, z. B. „Fenstertücher mitnehmen“.
+//                                Gelber Kasten, fällt auf.
+// Beide stehen auf jeder Einsatzkarte der Mitarbeiter-App direkt unter den Klientendaten (Übersicht, Tagesplan,
+// „Demnächst“) – über die ganze Kartenbreite, damit der Text auch auf schmalen Bildschirmen (320 px) gut lesbar
+// bleibt; der Kundenhinweis zuerst, darunter der Einsatzhinweis. Ohne Hinweis erscheint nichts.
+// Trägt das Büro an einer Abwesenheits-Zeile (Urlaub, Krank …) einen Einsatzhinweis ein, steht er auf deren Karte –
 // kein Text des Büros darf stillschweigend verloren gehen.
-// Klienten bekommen den Hinweis nie (api/app-data.js entfernt die Spalte; Feld und Regel: api/_hinweis.js).
-// Lange Texte und lange Wörter brechen um – die Karte wird höher, nie breiter. Die Schriftfarbe ist so dunkel
+// Klienten bekommen keinen der beiden Hinweise (api/app-data.js entfernt die Spalten).
+// Lange Texte und lange Wörter brechen um – die Karte wird höher, nie breiter. Die Schriftfarben sind so dunkel
 // gewählt, dass der Text auch auf den blasseren Karten unter „Demnächst“ (75 % Deckkraft) gut lesbar bleibt.
-function EinsatzHinweis({ t, klein = false, rand = 'mt-3' }: { t: any; klein?: boolean; rand?: string }) {
-  const text = einsatzHinweis(t && t.fields ? t.fields : t);
-  if (!text) return null;
+function HinweisKasten({ art, text, klein = false }: { art: 'kunde' | 'einsatz'; text: string; klein?: boolean }) {
+  const kunde = art === 'kunde';
+  const Zeichen = kunde ? Pin : Info;
   return (
-    <div className={`flex items-start gap-1.5 rounded-xl bg-[#FFF8E1] border border-[#F2D98B] px-3 py-2 text-left text-[#4A3A00] ${rand}`}>
-      <Info size={klein ? 13 : 14} className="mt-0.5 shrink-0" />
+    <div className={`flex items-start gap-1.5 rounded-xl border px-3 py-2 text-left ${kunde ? 'bg-[#F6F1E9] border-[#DCCFBC] text-[#3A3A3A]' : 'bg-[#FFF8E1] border-[#F2D98B] text-[#4A3A00]'}`}>
+      <Zeichen size={klein ? 13 : 14} className="mt-0.5 shrink-0" />
       <p className={`${klein ? 'text-[13px]' : 'text-sm'} leading-snug whitespace-pre-line min-w-0 [overflow-wrap:anywhere]`}>
-        <span className="font-black">Hinweis: </span>{text}
+        <span className="font-black">{kunde ? 'Kundenhinweis: ' : 'Einsatzhinweis: '}</span>{text}
       </p>
+    </div>
+  );
+}
+
+function EinsatzHinweis({ t, klein = false, rand = 'mt-3' }: { t: any; klein?: boolean; rand?: string }) {
+  const felder = t && t.fields ? t.fields : t;
+  const kunde = kundenHinweis(felder);
+  const einsatz = einsatzHinweis(felder);
+  if (!kunde && !einsatz) return null;
+  return (
+    <div className={`space-y-1.5 ${rand}`}>
+      {kunde && <HinweisKasten art="kunde" text={kunde} klein={klein} />}
+      {einsatz && <HinweisKasten art="einsatz" text={einsatz} klein={klein} />}
     </div>
   );
 }
@@ -1853,6 +1872,8 @@ export default function App() {
       : { klienten: [], fehler: null };
     if (adressen.fehler) reportClientError('ma-adressen', adressen.fehler);
     const klienten = adressen.klienten;
+    // Kundenhinweis (dauerhaft) je Klient – aus denselben Einsätzen, kein eigener Abruf (api/_hinweis.js).
+    const kundenHinweise = mitarbeiterTab === 'adressen' ? kundenHinweiseNachKlient(mitarbeiterTermine) : new Map<string, string>();
     const klientTag = (ms: number) => (ms >= heute.getTime() && ms < morgen.getTime() ? 'Heute'
       : new Date(ms).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric' }));
     // Urlaub/Abwesenheit zählt nicht als Einsatz (Zähler oben); die Karte steht trotzdem in der Liste.
@@ -2340,6 +2361,10 @@ export default function App() {
                     <p className="flex items-start gap-1.5 mt-2 text-sm text-[#993C1D]">
                       <AlertCircle size={14} className="mt-0.5 shrink-0" /> Adresse fehlt – bitte im Büro nachfragen.
                     </p>
+                  )}
+                  {/* KUNDENHINWEIS (dauerhaft): gehört zur Adresse – Stockwerk, Zugang, Klingel … */}
+                  {kundenHinweise.get(k.id) && (
+                    <div className="mt-2"><HinweisKasten art="kunde" text={kundenHinweise.get(k.id) || ''} /></div>
                   )}
                   <p className="text-[11px] text-gray-400 mt-2">
                     {k.naechsterMs !== null

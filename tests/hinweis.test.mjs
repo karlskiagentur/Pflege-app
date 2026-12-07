@@ -1,9 +1,11 @@
-// Hinweis des Büros zu einem Einsatz (Spalte „Hinweis“ im Dienstplan) und Uhrzeit von–bis auf den Einsatzkarten
-// der Mitarbeiter-App. Wunsch der Geschäftsleitung (04.12.2026): „… ein Feld ‚Hinweis‘ …, damit ich bei einzelnen
-// Kundenterminen Infos oder besondere Anweisungen eintragen kann. Das soll dann in der App direkt unter den
-// Kundendaten angezeigt werden. Außerdem bitte noch die Uhrzeit von–bis anzeigen.“
-// Geprüft wird: die Regel (api/_hinweis.js), dass der Hinweis NIE an Klienten geht (/api/app-data), dass ihn die
-// Pflegekraft mit ihren Einsätzen bekommt (/api/ma-termine), die „Geändert“-Markierung und der Einbau in App.tsx.
+// Hinweise des Büros für die Pflegekraft und Uhrzeit von–bis auf den Einsatzkarten der Mitarbeiter-App.
+// Wunsch der Geschäftsleitung (04.12.2026): „… ein Feld ‚Hinweis‘ …, damit ich bei einzelnen Kundenterminen Infos
+// oder besondere Anweisungen eintragen kann. Das soll dann in der App direkt unter den Kundendaten angezeigt
+// werden. Außerdem bitte noch die Uhrzeit von–bis anzeigen.“ Und (07.12.2026): „… zwei Spalten mit Einsatzhinweis
+// (einmalig) und Kundenhinweis (dauerhaft) … dass der Kundenhinweis dann auch dauerhaft angezeigt wird, wenn
+// verschiedene Mitarbeiter zum jeweiligen Kunden gehen.“
+// Geprüft wird: die Regel (api/_hinweis.js), dass KEIN Hinweis je an Klienten geht (/api/app-data), dass die
+// Pflegekraft beide mit ihren Einsätzen bekommt (/api/ma-termine), die „Geändert“-Markierung und der Einbau in App.tsx.
 // Airtable ist eine Attrappe; alle Daten frei erfunden. Aufruf: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +13,10 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { airtableAttrappe, antwort, antwortObjekt, anfrage } from './_hilfen.mjs';
 import * as hinweisModul from '../api/_hinweis.js';
-import { HINWEIS_FELD, hinweisFelder, einsatzHinweis } from '../api/_hinweis.js';
+import {
+  HINWEIS_FELD, EINSATZHINWEIS_FELD, KUNDENHINWEIS_FELD, hinweisFelder, einsatzHinweisFelder, kundenHinweisFelder,
+  einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient,
+} from '../api/_hinweis.js';
 import { heuteBerlin } from '../api/_freigabe.js';
 import { plusTage } from '../api/_lohn.js';
 import appData, { INTERNE_FELDER, NUR_MITARBEITER_FELDER } from '../api/app-data.js';
@@ -58,7 +63,80 @@ test('Regel: umbenannte Spalte mit „Hinweis“ im Namen zählt weiter; die Spa
 test('Typen: alle Exporte von api/_hinweis.js sind in api/_hinweis.d.ts deklariert', () => {
   const typen = lies('api/_hinweis.d.ts');
   for (const name of Object.keys(hinweisModul)) assert.ok(new RegExp(`\\b${name}\\b`).test(typen), `${name} fehlt in _hinweis.d.ts`);
-  assert.deepEqual(Object.keys(hinweisModul).sort(), ['HINWEIS_FELD', 'einsatzHinweis', 'hinweisFelder']);
+  assert.deepEqual(Object.keys(hinweisModul).sort(), ['EINSATZHINWEIS_FELD', 'HINWEIS_FELD', 'KUNDENHINWEIS_FELD', 'einsatzHinweis',
+    'einsatzHinweisFelder', 'hinweisFelder', 'kundenHinweis', 'kundenHinweisFelder', 'kundenHinweiseNachKlient']);
+});
+
+// ---------------------------------------------------------------- Zwei Arten: Einsatzhinweis und Kundenhinweis
+test('Regel: zwei Arten – Einsatzhinweis (einmalig) und Kundenhinweis (dauerhaft), unterschieden am Spaltennamen', () => {
+  assert.equal(EINSATZHINWEIS_FELD, 'Einsatzhinweis (einmalig)');
+  assert.equal(KUNDENHINWEIS_FELD, 'Kundenhinweis (dauerhaft)');
+  const f = { [EINSATZHINWEIS_FELD]: ' Fenstertücher mitnehmen ', [KUNDENHINWEIS_FELD]: ['3. Stock, Nr. 4 im betreuten Wohnen'], 'Tätigkeit': 'Hauswirtschaft' };
+  assert.equal(einsatzHinweis(f), 'Fenstertücher mitnehmen');
+  assert.equal(kundenHinweis(f), '3. Stock, Nr. 4 im betreuten Wohnen');
+  assert.deepEqual(einsatzHinweisFelder(f), [EINSATZHINWEIS_FELD]);
+  assert.deepEqual(kundenHinweisFelder(f), [KUNDENHINWEIS_FELD]);
+  assert.deepEqual(hinweisFelder(f).sort(), [EINSATZHINWEIS_FELD, KUNDENHINWEIS_FELD].sort(), 'beide zählen als Hinweis (werden für Klienten entfernt)');
+  // nie vermischt: Ein Kundenhinweis ist kein Einsatzhinweis – und umgekehrt
+  assert.equal(einsatzHinweis({ [KUNDENHINWEIS_FELD]: ['3. Stock'] }), '');
+  assert.equal(kundenHinweis({ [EINSATZHINWEIS_FELD]: 'Fenstertücher', Hinweis: 'alt' }), '');
+  // bisheriger Spaltenname „Hinweis“ = Einsatzhinweis; nach der Umbenennung hat der neue Name Vorrang
+  assert.equal(einsatzHinweis({ Hinweis: 'alt' }), 'alt');
+  assert.equal(einsatzHinweis({ Hinweis: 'alt', [EINSATZHINWEIS_FELD]: 'neu' }), 'neu');
+  assert.equal(einsatzHinweis({ 'Hinweis Pflegekraft': 'sonstige', Hinweis: 'alt', [EINSATZHINWEIS_FELD]: 'neu' }), 'neu');
+  assert.equal(einsatzHinweis({ [EINSATZHINWEIS_FELD]: ' ', Hinweis: 'alt' }), 'alt', 'neue Spalte leer: die alte zählt');
+  // Kundenhinweis: „Hinweis“ zusammen mit Kunde, Klient oder Patient – auch umbenannt
+  for (const name of ['Kundenhinweis', 'Kundenhinweis (dauerhaft)', 'Klientenhinweis', 'Hinweis Kunde', 'Hinweis zum Klienten', 'Patienten-Hinweis', 'KUNDENHINWEIS']) {
+    assert.equal(kundenHinweis({ [name]: ['Hund im Haus'] }), 'Hund im Haus', name);
+    assert.equal(einsatzHinweis({ [name]: ['Hund im Haus'] }), '', name);
+    assert.deepEqual(hinweisFelder({ [name]: 'x' }), [name], `${name} wird für Klienten entfernt`);
+  }
+  for (const name of ['Hinweis', 'Einsatzhinweis', 'Einsatzhinweis (einmalig)', 'Hinweis Pflegekraft', 'Hinweis für Mitarbeiter', 'hinweis_alt']) {
+    assert.equal(einsatzHinweis({ [name]: 'Bitte klingeln' }), 'Bitte klingeln', name);
+    assert.equal(kundenHinweis({ [name]: 'Bitte klingeln' }), '', name);
+  }
+  assert.equal(kundenHinweis({ 'Hinweis Kunde': 'alt', [KUNDENHINWEIS_FELD]: ['neu'] }), 'neu', 'die Spalte „Kundenhinweis (dauerhaft)“ hat Vorrang');
+  // Formen des Nachschlagefelds: Liste; mehrere Klienten = je eine Zeile, gleicher Text nur einmal; auch als Text
+  assert.equal(kundenHinweis({ [KUNDENHINWEIS_FELD]: [' 3. Stock ', '', null, '3. Stock', 'Hund im Haus'] }), '3. Stock\nHund im Haus');
+  assert.equal(kundenHinweis({ [KUNDENHINWEIS_FELD]: '  Schlüssel bei der Nachbarin\r\nKlingel defekt ' }), 'Schlüssel bei der Nachbarin\nKlingel defekt');
+  for (const leer of [undefined, null, '', ' ', [], [''], [null], {}, 0, true]) assert.equal(kundenHinweis({ [KUNDENHINWEIS_FELD]: leer }), '', JSON.stringify(leer));
+  // andere Felder mit „Patient“ oder „Kunde“ im Namen sind kein Hinweis
+  const andere = { Notiz_Patient: 'Wunsch', Patient_Name: ['Erika Musterfrau'], Kunden_Nr: 'L90001', Patient: ['recX'] };
+  assert.equal(kundenHinweis(andere), '');
+  assert.deepEqual(hinweisFelder(andere), []);
+  // kaputte Eingaben: nie ein Fehler
+  for (const kaputt of [null, undefined, 'x', 7, [], ['Kundenhinweis']]) {
+    assert.equal(kundenHinweis(kaputt), '', JSON.stringify(kaputt));
+    assert.deepEqual(kundenHinweisFelder(kaputt), [], JSON.stringify(kaputt));
+    assert.deepEqual(einsatzHinweisFelder(kaputt), [], JSON.stringify(kaputt));
+  }
+});
+
+test('Regel: Kundenhinweis je Klient für den Reiter „Adressen“ – nur aus Einsätzen mit genau einem Klienten', () => {
+  const e = (id, felder) => ({ id, fields: felder });
+  const map = kundenHinweiseNachKlient([
+    e('rec1', { Patient: ['recKlA'], [KUNDENHINWEIS_FELD]: ['3. Stock, Nr. 4'] }),
+    e('rec2', { Patient: ['recKlA'], [KUNDENHINWEIS_FELD]: ['3. Stock, Nr. 4'] }),       // derselbe Klient: einmal
+    e('rec3', { Patient: ['recKlB'] }),                                                     // ohne Hinweis: fehlt
+    e('rec4', { Patient: ['recKlC', 'recKlD'], [KUNDENHINWEIS_FELD]: ['Hund', 'Katze'] }),  // zwei Klienten: unklar -> nichts
+    e('rec5', { Patient: ['recKlD'], [KUNDENHINWEIS_FELD]: ['Katze im Haus'] }),
+    e('rec6', { [KUNDENHINWEIS_FELD]: ['ohne Klient'] }),                                   // Zeile ohne Klient
+    e('rec7', { Patient: 'recKlE', 'Hinweis Kunde': 'als Einzelwert' }),
+    e('rec8', { Patient: ['recKlF'], [EINSATZHINWEIS_FELD]: 'nur für diesen Einsatz', Hinweis: 'auch nur für diesen' }),
+  ]);
+  assert.ok(map instanceof Map);
+  assert.deepEqual([...map].sort(), [['recKlA', '3. Stock, Nr. 4'], ['recKlD', 'Katze im Haus'], ['recKlE', 'als Einzelwert']]);
+  assert.equal(map.get('recKlF'), undefined, 'ein Einsatzhinweis wird nie zum Kundenhinweis');
+  assert.equal(map.get('constructor'), undefined);
+  // der erste nicht leere Text zählt (alle Einsätze zeigen denselben Stand aus dem Stammblatt)
+  assert.equal(kundenHinweiseNachKlient([e('a', { Patient: ['recKlA'] }), e('b', { Patient: ['recKlA'], [KUNDENHINWEIS_FELD]: ['neu'] })]).get('recKlA'), 'neu');
+  // Felder direkt statt Datensatz
+  assert.equal(kundenHinweiseNachKlient([{ Patient: ['recKlA'], [KUNDENHINWEIS_FELD]: ['x'] }]).get('recKlA'), 'x');
+  // kaputte Eingaben: nie ein Fehler, nie ein geratener Klient
+  for (const kaputt of [undefined, null, '', 5, {}, [null, 7, 'x', [], { fields: null }, { fields: { Patient: [null], [KUNDENHINWEIS_FELD]: ['x'] } },
+    { fields: { Patient: [{ id: 'recX' }], [KUNDENHINWEIS_FELD]: ['x'] } }, { fields: { Patient: [' '], [KUNDENHINWEIS_FELD]: ['x'] } }]]) {
+    assert.equal(kundenHinweiseNachKlient(kaputt).size, 0, JSON.stringify(kaputt));
+  }
 });
 
 // ---------------------------------------------------------------- Klienten bekommen den Hinweis nie (/api/app-data)
@@ -70,10 +148,10 @@ const besuch = (id, felder = {}) => ({ id, createdTime: '2026-12-01T09:00:00.000
   Status: 'Bestätigt', Patient: [PID], PatientID_live: [PID], Patient_Name: ['Erika Musterfrau'], Pfleger_Name: ['Testa P.'],
   Push_senden: 'Gesendet', ...felder,
 } });
-function klientenWelt(besuche) {
+function klientenWelt(besuche, klientFelder = {}) {
   return airtableAttrappe(async (a) => {
     if (a.tabelle === T.PATIENTEN && a.methode === 'GET') {
-      return antwort(200, { records: a.formel.includes(KL_TOKEN) ? [{ id: PID, fields: { Name: 'Erika Musterfrau', Session_Token: KL_TOKEN, Zuletzt_aktiv: new Date().toISOString() } }] : [] });
+      return antwort(200, { records: a.formel.includes(KL_TOKEN) ? [{ id: PID, fields: { Name: 'Erika Musterfrau', Session_Token: KL_TOKEN, Zuletzt_aktiv: new Date().toISOString(), ...klientFelder } }] : [] });
     }
     if (a.methode !== 'GET') return antwort(500, { error: 'UNERWARTETER_SCHREIBZUGRIFF' });
     if (a.tabelle === T.BESUCHE) return antwort(200, { records: besuche });
@@ -108,6 +186,33 @@ test('app-data: der Hinweis geht nie an Klienten – auch nicht unter umbenannte
   assert.ok(quelle.includes('...hinweisFelder(b && b.fields),'), 'app-data entfernt die Hinweis-Spalten');
 });
 
+test('app-data: auch der Kundenhinweis geht nie an Klienten – weder mit den Terminen noch im eigenen Datensatz', async () => {
+  const KUNDE_TEXT = '3. Stock, Nr. 4 im betreuten Wohnen. Laut klingeln.';
+  const mit = besuch('recBesKarteHw0021', { [EINSATZHINWEIS_FELD]: 'Fenstertücher mitnehmen', [KUNDENHINWEIS_FELD]: [KUNDE_TEXT] });
+  const alt = besuch('recBesKarteHw0022', { Hinweis: 'Bitte den Hintereingang nehmen', 'Hinweis Kunde': ['Katze nicht hinauslassen'] });
+  const ohne = besuch('recBesKarteHw0023');
+  // Der Kundenhinweis steht am Klienten selbst – auch unter einem umbenannten Feldnamen
+  klientenWelt([mit, alt, ohne], { [KUNDENHINWEIS_FELD]: KUNDE_TEXT, 'Klientenhinweis alt': 'Schlüsseltresor neben der Tür', Anschrift: 'Musterweg 1\n99999 Musterstadt' });
+  const res = antwortObjekt();
+  await appData(anfrage({ token: KL_TOKEN }), res);
+  assert.equal(res.statusCode, 200);
+  const json = JSON.stringify(res.body);
+  for (const geheim of ['Hinweis', 'hinweis', 'Stock', 'klingeln', 'Fenstertücher', 'Hintereingang', 'Katze', 'Schlüsseltresor']) {
+    assert.equal(json.includes(geheim), false, `„${geheim}“ darf nicht übertragen werden`);
+  }
+  // Der eigene Datensatz bleibt sonst vollständig (Name, Anschrift), ohne die internen Felder
+  assert.deepEqual(res.body.data.patienten_daten.fields, { Name: 'Erika Musterfrau', Anschrift: 'Musterweg 1\n99999 Musterstadt' });
+  // Die Termine bleiben vollständig: gleiche Felder wie der Termin ohne Hinweise
+  const besuche = res.body.data.besuche;
+  assert.deepEqual(besuche.map((b) => b.id), [mit.id, alt.id, ohne.id]);
+  assert.deepEqual(besuche[0].fields, besuche[2].fields);
+  assert.deepEqual(besuche[1].fields, besuche[2].fields);
+  assert.deepEqual(mit.fields[KUNDENHINWEIS_FELD], [KUNDE_TEXT], 'Original darf nicht verändert werden');
+  const quelle = lies('api/app-data.js');
+  assert.ok(quelle.includes('...hinweisFelder(patient && patient.fields)]),'), 'app-data entfernt die Hinweis-Spalten aus dem Klienten-Datensatz');
+  assert.equal(INTERNE_FELDER.patient.some((f) => /hinweis/i.test(f)), false, 'läuft über hinweisFelder, die Sperrliste bleibt, wie sie war');
+});
+
 // ---------------------------------------------------------------- Die Pflegekraft bekommt den Hinweis (/api/ma-termine)
 const MA_TOKEN = 'MaToken_karteHw_abcdefghijklmnopqrstuvwxyz01';
 const MA = 'recMaKarteHw0001';
@@ -136,6 +241,28 @@ test('ma-termine: die Pflegekraft bekommt den Hinweis mit dem Einsatz – unver�
   assert.equal(JSON.stringify(res.body).includes('Entwurf'), false, 'Hinweis einer noch nicht freigegebenen Planung bleibt im Büro');
 });
 
+test('ma-termine: Einsatzhinweis und Kundenhinweis kommen beide mit dem Einsatz – jeder für sich', async () => {
+  const einsaetze = [
+    besuch('recBesKarteHw0031', { [EINSATZHINWEIS_FELD]: 'Fenstertücher mitnehmen', [KUNDENHINWEIS_FELD]: ['3. Stock, Nr. 4 im betreuten Wohnen'], Pfleger: [MA], Pfleger_ID: [MA] }),
+    besuch('recBesKarteHw0032', { [KUNDENHINWEIS_FELD]: ['3. Stock, Nr. 4 im betreuten Wohnen'], Pfleger: [MA], Pfleger_ID: [MA] }),
+  ];
+  airtableAttrappe(async (a) => {
+    if (a.tabelle === T.PERSONAL) return antwort(200, { records: a.formel.includes(MA_TOKEN) ? [{ id: MA, fields: { Name: 'Testa P.', Aktiv: true } }] : [] });
+    if (a.tabelle === T.BESUCHE) return antwort(200, { records: einsaetze });
+    return antwort(200, { records: [] });
+  });
+  const res = antwortObjekt();
+  await maTermine(anfrage({ method: 'POST', token: MA_TOKEN, body: { format: 2 } }), res);
+  assert.equal(res.statusCode, 200);
+  const [a, b] = res.body.termine;
+  assert.equal(einsatzHinweis(a.fields), 'Fenstertücher mitnehmen');
+  assert.equal(kundenHinweis(a.fields), '3. Stock, Nr. 4 im betreuten Wohnen');
+  // derselbe Klient, anderer Einsatz: der Kundenhinweis ist wieder da, der Einsatzhinweis nicht
+  assert.equal(einsatzHinweis(b.fields), '');
+  assert.equal(kundenHinweis(b.fields), '3. Stock, Nr. 4 im betreuten Wohnen');
+  assert.deepEqual([...kundenHinweiseNachKlient(res.body.termine)], [[PID, '3. Stock, Nr. 4 im betreuten Wohnen']]);
+});
+
 // ---------------------------------------------------------------- „Geändert“-Markierung (src/neuigkeiten.ts)
 test('NEU-Markierung: ein neuer oder geänderter Hinweis ist eine Änderung; alle übrigen Fingerabdrücke bleiben gleich', async () => {
   const js = ts.transpileModule(lies('src/neuigkeiten.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -157,6 +284,14 @@ test('NEU-Markierung: ein neuer oder geänderter Hinweis ist eine Änderung; all
   // gleiche Regel wie api/_hinweis.js (auch umbenannt mit „Hinweis“)
   assert.notEqual(N.einsatzSignatur(einsatz({ 'Hinweis Pflegekraft': TEXT })), OHNE);
   assert.equal(einsatzHinweis({ 'Hinweis Pflegekraft': TEXT }), TEXT);
+  // Umbenennung der Spalte in „Einsatzhinweis (einmalig)“: gleicher Text = gleicher Fingerabdruck (kein „Geändert“)
+  assert.equal(N.einsatzSignatur(einsatz({ [EINSATZHINWEIS_FELD]: TEXT })), mit);
+  // Der Kundenhinweis zählt nie mit – er hängt an jedem Einsatz des Klienten (sonst wären alle auf einmal „Geändert“)
+  for (const kunde of [['3. Stock, Nr. 4'], '3. Stock, Nr. 4', ['a', 'b']]) {
+    assert.equal(N.einsatzSignatur(einsatz({ [KUNDENHINWEIS_FELD]: kunde })), OHNE, JSON.stringify(kunde));
+    assert.equal(N.einsatzSignatur(einsatz({ 'Hinweis Kunde': kunde })), OHNE);
+    assert.equal(N.einsatzSignatur(einsatz({ 'Klientenhinweis': kunde, Hinweis: TEXT })), mit);
+  }
   // Gleichlauf: Der Fingerabdruck ändert sich genau dann, wenn sich der angezeigte Hinweis ändert
   const proben = [undefined, '', ' ', 'A', ' A ', 'B', 'A\nB', 'A\r\nB', 'A\rB', TEXT];
   for (const a of proben) for (const b of proben) {
@@ -173,20 +308,34 @@ test('NEU-Markierung: ein neuer oder geänderter Hinweis ist eine Änderung; all
   assert.deepEqual(N.einsatzMarken([einsatz({ Hinweis: TEXT })], standMit, ab), {});
   assert.deepEqual(N.einsatzMarken([einsatz({ Hinweis: 'Neuer Text' })], standMit, ab), { recA: 'geaendert' });
   assert.deepEqual(N.einsatzMarken([einsatz()], standMit, ab), { recA: 'geaendert' });
+  // Kundenhinweis neu eingetragen, geändert oder entfernt: keine Markierung
+  assert.deepEqual(N.einsatzMarken([einsatz({ [KUNDENHINWEIS_FELD]: ['3. Stock'] })], standOhne, ab), {});
+  const standKunde = N.einsatzStand([einsatz({ [KUNDENHINWEIS_FELD]: ['3. Stock'] })], ab);
+  assert.deepEqual(N.einsatzMarken([einsatz({ [KUNDENHINWEIS_FELD]: ['4. Stock'] })], standKunde, ab), {});
+  assert.deepEqual(N.einsatzMarken([einsatz()], standKunde, ab), {});
+  assert.deepEqual(N.einsatzMarken([einsatz({ [KUNDENHINWEIS_FELD]: ['3. Stock'], [EINSATZHINWEIS_FELD]: 'Fenstertücher mitnehmen' })], standKunde, ab), { recA: 'geaendert' });
 });
 
 // ---------------------------------------------------------------- Einbau in die Mitarbeiter-App (src/App.tsx)
-test('App.tsx: Hinweis auf allen drei Einsatzkarten unter den Klientendaten (ganze Kartenbreite), dazu auf den Abwesenheits-Karten – und nur dort', () => {
-  assert.ok(app.includes("import { einsatzHinweis } from '../api/_hinweis';"));
-  // Baustein: liest den Hinweis über die gemeinsame Regel, ohne Text erscheint nichts
+test('App.tsx: beide Hinweise auf allen drei Einsatzkarten unter den Klientendaten (ganze Kartenbreite), dazu auf den Abwesenheits-Karten – und nur dort', () => {
+  assert.ok(app.includes("import { einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient } from '../api/_hinweis';"));
+  // Kasten: eine Bauform für beide Arten – Beschriftung sagt, welche es ist
+  const k0 = app.indexOf('function HinweisKasten(');
+  const kasten = app.slice(k0, app.indexOf('function EinsatzHinweis(', k0));
+  assert.ok(k0 > 0 && kasten.length > 200 && kasten.length < 1500);
+  assert.ok(kasten.includes(`<span className="font-black">{kunde ? 'Kundenhinweis: ' : 'Einsatzhinweis: '}</span>{text}`));
+  assert.ok(kasten.includes("const kunde = art === 'kunde';"));
+  assert.ok(kasten.includes('whitespace-pre-line'), 'Zeilenumbrüche des Büros bleiben');
+  assert.ok(kasten.includes('[overflow-wrap:anywhere]') && kasten.includes('min-w-0'), 'lange Wörter brechen um (320 px)');
+  // Baustein der Einsatzkarte: beide über die gemeinsame Regel, Kundenhinweis zuerst, ohne Text erscheint nichts
   const start = app.indexOf('function EinsatzHinweis(');
   const baustein = app.slice(start, app.indexOf('function AbwesenheitKarte(', start));
   assert.ok(start > 0 && baustein.length > 200 && baustein.length < 1500);
-  assert.ok(baustein.includes('const text = einsatzHinweis(t && t.fields ? t.fields : t);'));
-  assert.ok(baustein.includes('if (!text) return null;'));
-  assert.ok(baustein.includes('<span className="font-black">Hinweis: </span>{text}'));
-  assert.ok(baustein.includes('whitespace-pre-line'), 'Zeilenumbrüche des Büros bleiben');
-  assert.ok(baustein.includes('[overflow-wrap:anywhere]') && baustein.includes('min-w-0'), 'lange Wörter brechen um (320 px)');
+  assert.ok(baustein.includes('const felder = t && t.fields ? t.fields : t;'));
+  assert.ok(baustein.includes('const kunde = kundenHinweis(felder);') && baustein.includes('const einsatz = einsatzHinweis(felder);'));
+  assert.ok(baustein.includes('if (!kunde && !einsatz) return null;'));
+  assert.match(baustein, /<div className=\{`space-y-1\.5 \$\{rand\}`\}>\s*\{kunde && <HinweisKasten art="kunde" text=\{kunde\} klein=\{klein\} \/>\}\s*\{einsatz && <HinweisKasten art="einsatz" text=\{einsatz\} klein=\{klein\} \/>\}\s*<\/div>/);
+  assert.equal(app.split('<HinweisKasten').length - 1, 3, 'zweimal im Baustein der Einsatzkarte, einmal im Reiter „Adressen“');
   // Verwendung: genau fünf Stellen – Übersicht, Tagesplan, „Demnächst“ und die zwei Formen der Abwesenheits-Karte
   assert.equal(app.split('<EinsatzHinweis').length - 1, 5, 'keine weitere Stelle (z. B. Klienten-Ansicht)');
   const stelle = (von, bis) => { const a = app.indexOf(von); const b = app.indexOf(bis, a); assert.ok(a > 0 && b > a, `${von} … ${bis}`); return app.slice(a, b); };
@@ -207,9 +356,54 @@ test('App.tsx: Hinweis auf allen drei Einsatzkarten unter den Klientendaten (gan
   assert.equal(abw.split('<EinsatzHinweis').length - 1, 2);
   assert.match(abw, /\{hinweis\}<\/p>\s*<\/div>\s*<\/div>\s*\{\/\* HINWEIS DES BÜROS[^*]*\*\/\}\s*<EinsatzHinweis t=\{t\} klein \/>\s*<\/div>\s*\);\s*\}/);
   assert.match(abw, /'Kein Einsatz – vom Büro eingetragen\.'\}<\/p>\s*\{\/\* HINWEIS DES BÜROS[^*]*\*\/\}\s*<EinsatzHinweis t=\{t\} \/>\s*<\/div>\s*<\/div>\s*\);\s*\}/);
-  // Der Klienten-Planer (weiter unten in der Datei) kennt den Hinweis nicht
+  // Der Klienten-Planer (weiter unten in der Datei) kennt keinen der Hinweise
   const planer = app.slice(app.indexOf('const upcomingBesuche = '));
-  assert.ok(planer.length > 1000 && !planer.includes('EinsatzHinweis') && !planer.includes('einsatzHinweis'));
+  assert.ok(planer.length > 1000 && !/EinsatzHinweis|einsatzHinweis|HinweisKasten|kundenHinweis/.test(planer));
+});
+
+test('App.tsx: zwei Farben – Kundenhinweis ruhig, Einsatzhinweis gelb; beide gut lesbar, auch auf den blasseren Karten unter „Demnächst“', () => {
+  const k0 = app.indexOf('function HinweisKasten(');
+  const kasten = app.slice(k0, app.indexOf('function EinsatzHinweis(', k0));
+  // Die Farben hängen an der Art des Hinweises: So sieht die Pflegekraft auf einen Blick, was immer gilt und was nur heute.
+  const m = kasten.match(/\$\{kunde \? 'bg-\[(#[0-9A-F]{6})\] border-\[(#[0-9A-F]{6})\] text-\[(#[0-9A-F]{6})\]' : 'bg-\[(#[0-9A-F]{6})\] border-\[(#[0-9A-F]{6})\] text-\[(#[0-9A-F]{6})\]'\}/i);
+  assert.ok(m, 'Farben je Art im Kasten');
+  const [, kGrund, kRand, kSchrift, eGrund, eRand, eSchrift] = m.map((x) => x.toUpperCase());
+  assert.notEqual(kGrund, eGrund, 'die beiden Arten sind an der Farbe zu unterscheiden');
+  assert.notEqual(kRand, eRand);
+  assert.equal(eGrund, '#FFF8E1', 'der Einsatzhinweis bleibt gelb wie bisher');
+  assert.ok(kasten.includes('const Zeichen = kunde ? Pin : Info;'), 'und am Zeichen (Pinnnadel = bleibt, Info = heute)');
+  // Lesbarkeit (WCAG-Kontrast Schrift zu Grund): normal mind. 7:1; auf den blasseren Karten unter „Demnächst“
+  // (75 % Deckkraft – gerechnet für den ungünstigsten Fall vor Weiß) mind. 4,5:1.
+  const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const helligkeit = (farbe) => {
+    const [r, g, b] = farbe.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const kontrast = (a, b) => { const [hell, dunkel] = [helligkeit(a), helligkeit(b)].sort((x, y) => y - x); return (hell + 0.05) / (dunkel + 0.05); };
+  const blass = (farbe) => farbe.map((v) => 0.75 * v + 0.25 * 255);
+  for (const [name, grund, schrift] of [['Kundenhinweis', kGrund, kSchrift], ['Einsatzhinweis', eGrund, eSchrift]]) {
+    const normal = kontrast(rgb(schrift), rgb(grund));
+    const aufBlasserKarte = kontrast(blass(rgb(schrift)), blass(rgb(grund)));
+    assert.ok(normal >= 7, `${name}: Kontrast ${normal.toFixed(2)}:1`);
+    assert.ok(aufBlasserKarte >= 4.5, `${name} auf blasser Karte: Kontrast ${aufBlasserKarte.toFixed(2)}:1`);
+  }
+  // Auf dieser Deckkraft beruht die Rechnung: die blasseren Karten unter „Demnächst“
+  assert.ok(app.includes("'bg-[#F9F7F4] border border-gray-100 opacity-75'"));
+});
+
+test('App.tsx: Kundenhinweis im Reiter „Adressen“ – unter der Adresse, aus den geladenen Einsätzen, ohne eigenen Abruf', () => {
+  // nur solange der Reiter offen ist, aus denselben Einsätzen wie die Adressliste
+  assert.ok(app.includes("const kundenHinweise = mitarbeiterTab === 'adressen' ? kundenHinweiseNachKlient(mitarbeiterTermine) : new Map<string, string>();"));
+  const a = app.indexOf('{/* TAB: ADRESSEN'); const b = app.indexOf('{/* TAB: LOHN */}', a);
+  assert.ok(a > 0 && b > a);
+  const reiter = app.slice(a, b);
+  assert.match(reiter, /\{kundenHinweise\.get\(k\.id\) && \(\s*<div className="mt-2"><HinweisKasten art="kunde" text=\{kundenHinweise\.get\(k\.id\) \|\| ''\} \/><\/div>\s*\)\}/);
+  const stelle = reiter.indexOf('kundenHinweise.get(k.id)');
+  assert.ok(reiter.indexOf('Adresse fehlt – bitte im Büro nachfragen.') < stelle && stelle < reiter.indexOf('Nächster Einsatz:'), 'unter der Adresse, über „Nächster Einsatz“');
+  assert.ok(!reiter.includes('EinsatzHinweis') && !reiter.includes('art="einsatz"'), 'im Reiter „Adressen“ steht nur der Kundenhinweis');
+  assert.ok(!/fetch|\/api\//.test(reiter), 'kein eigener Abruf');
+  // nichts davon landet im Gerätespeicher
+  for (const z of app.split('\n').filter((x) => /localStorage\.setItem\(|sessionStorage|speichereJson\(|indexedDB/.test(x))) assert.ok(!/hinweis/i.test(z), z.trim().slice(0, 80));
 });
 
 // Die Zeit-Regeln stehen in src/App.tsx (nicht exportiert): Für die Probe werden genau diese Funktionen aus der

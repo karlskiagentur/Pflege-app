@@ -42,10 +42,12 @@ export const NUR_MITARBEITER_FELDER = {
 // und über das Muster „ohne Lohn“ (auch nach einer Umbenennung): ohneLohnFelder in _abrechnung.js.
 // Die Mitarbeiter-App bekommt sie über /api/ma-termine (dort steht „Ohne Zeiterfassung“).
 
-// „Hinweis“ (Spalte im Dienstplan, Wunsch der Geschäftsleitung 04.12.2026): Infos oder besondere Anweisungen des
-// Büros für die Pflegekraft zu einem einzelnen Einsatz. Sie gehen NIE an Klienten – entfernt wird die Spalte über
-// ihren Namen und über das Muster „Hinweis“ (auch nach einer Umbenennung): hinweisFelder in _hinweis.js.
-// Die Mitarbeiter-App bekommt sie über /api/ma-termine und zeigt sie unter Klient und Adresse.
+// Hinweise des Büros für die Pflegekraft (Wunsch der Geschäftsleitung 04.12. und 07.12.2026): der Einsatzhinweis
+// (einmalig, Spalte am Einsatz im Dienstplan) und der Kundenhinweis (dauerhaft, steht beim Klienten und kommt als
+// Nachschlagefeld mit jedem Einsatz). Beide gehen NIE an Klienten – entfernt wird jede Spalte mit „Hinweis“ im Namen
+// (auch nach einer Umbenennung): hinweisFelder in _hinweis.js. Das gilt für die Termine UND für den eigenen
+// Datensatz des Klienten (dort steht der Kundenhinweis selbst).
+// Die Mitarbeiter-App bekommt beide über /api/ma-termine und zeigt sie unter Klient und Adresse.
 
 // Zweite Sicherung für den vollständigen Klientennamen (Wochendienstplan): Jedes Feld, dessen
 // Name auf „vollständig“ passt, wird entfernt – auch wenn es in Airtable umbenannt wurde oder
@@ -123,7 +125,7 @@ export default async function handler(req, res) {
     // Format exakt wie der bisherige Aggregator get_full_app_data (nur ohne interne Felder)
     res.status(200).json({
       data: {
-        patienten_daten: ohneFelder(patient, [...INTERNE_FELDER.patient, ...vollNameFelder(patient)]),
+        patienten_daten: ohneFelder(patient, [...INTERNE_FELDER.patient, ...vollNameFelder(patient), ...hinweisFelder(patient && patient.fields)]),
         kontakte,
         // Sperrliste + Schutznetz für Druck-Links (auch unter anderem Feldnamen)
         besuche: besuche.filter((b) => fuerKlientSichtbar(b && b.fields, heute)).map((b) => ohneDruckLinks(ohneFelder(b, [
