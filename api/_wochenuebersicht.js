@@ -26,6 +26,13 @@
 // „+ 24 Urlaub = 48 Std.“. Die Zeile „… Std. bestätigt“ bleibt die gearbeitete Zeit. Gleitzeit zählt
 // wie auf dem Stundenzettel nicht dazu (Freizeitausgleich aus dem Zeitkonto) – ihre Stunden stehen
 // deshalb wie dort in Klammern am Tag, z. B. „(6)“.
+// Verordnung §38 (Wunsch Geschäftsleitung 09.12.2026): Klienten mit der Leistungsgruppe „Verordnung
+// §38“ werden anders abgerechnet (api/_leistungsgruppe.js). Jeder ihrer Einsätze, der abgerechnet
+// wird, trägt vor dem Namen den Vermerk „§38“ – ein gelbes Feld mit Rahmen, damit er auch auf einer
+// gelb hinterlegten Zeile (Zusatz/Änderung des Büros) und im Schwarz-Weiß-Druck auffällt. Ein
+// abgesagter Einsatz ohne „Abrechnen ohne Lohn“ wird nicht abgerechnet und bleibt ohne Vermerk. Die
+// Legende nennt den Vermerk nur auf Seiten, auf denen er vorkommt; Blätter ohne solche Klienten
+// bleiben, wie sie waren.
 
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { pdfText, druckbreite } from './_pdftext.js';
@@ -52,6 +59,11 @@ const F = {
   weiss: rgb(1, 1, 1),
 };
 
+// Vermerk „§38“ vor dem Klienten: Abstand des Textes zum Rahmen, Abstand zum Namen, Rahmenstärke
+const VERMERK_RAND = 1.6;
+const VERMERK_ABSTAND = 3;
+const VERMERK_RAHMEN = 0.6;
+
 const TAGE_KURZ = ['MO', 'DI', 'MI', 'DO', 'FR', 'SA', 'SO'];
 const kurzDe = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
 const datumDe = (iso) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
@@ -72,23 +84,33 @@ export const LEGENDE = 'Zahl rechts = bestätigte Ist-Zeit in Stunden  ·  offen
 export const LEGENDE_OHNE_LOHN = '  ·  * = Abrechnen ohne Lohn: geplante Zeit abrechnen, zählt nicht';
 // Zusatz zur abweichenden Ist-Zeit – ebenfalls nur auf Seiten, auf denen sie vorkommt.
 export const LEGENDE_ABWEICHUNG = '  ·  fett = Ist-Zeit weicht vom Plan ab';
+// Zusatz zum Vermerk „§38“ – ebenfalls nur auf Seiten, auf denen er vorkommt.
+export const LEGENDE_VERORDNUNG_38 = '  ·  §38 = Klient mit Verordnung §38: anders abrechnen';
 const LEGENDE_TRENNER = '  ·  ';
 
 /**
  * Zeilen der Legende einer Seite. Passt alles in eine Zeile, bleibt es bei einer (wie bisher); kommen
  * abweichende Ist-Zeit UND „Abrechnen ohne Lohn“ auf derselben Seite vor, steht der Zusatz zum * in
- * einer zweiten Zeile.
- * @param {{abweichung: boolean, ohneLohn: boolean}} inhalt  was auf der Seite vorkommt
+ * einer zweiten Zeile. Der Zusatz zum Vermerk „§38“ steht als letzter dahinter; passt er nicht mehr
+ * in die Zeile, beginnt mit ihm eine neue.
+ * @param {{abweichung: boolean, ohneLohn: boolean, verordnung38?: boolean}} inhalt  was auf der Seite vorkommt
  * @param {(text: string) => number} breiteVon  gedruckte Breite eines Textes
  * @param {number} platz  verfügbare Breite
  * @returns {string[]}
  */
 export function legendeZeilen(inhalt, breiteVon, platz) {
-  const erste = LEGENDE + (inhalt && inhalt.abweichung ? LEGENDE_ABWEICHUNG : '');
-  if (!inhalt || !inhalt.ohneLohn) return [erste];
-  const zusammen = erste + LEGENDE_OHNE_LOHN;
-  if (breiteVon(zusammen) <= platz) return [zusammen];
-  return [erste, LEGENDE_OHNE_LOHN.slice(LEGENDE_TRENNER.length)];
+  const zeilen = [LEGENDE + (inhalt && inhalt.abweichung ? LEGENDE_ABWEICHUNG : '')];
+  const zusaetze = [
+    inhalt && inhalt.ohneLohn ? LEGENDE_OHNE_LOHN : '',
+    inhalt && inhalt.verordnung38 ? LEGENDE_VERORDNUNG_38 : '',
+  ];
+  for (const zusatz of zusaetze) {
+    if (!zusatz) continue;
+    const letzte = zeilen[zeilen.length - 1];
+    if (breiteVon(letzte + zusatz) <= platz) zeilen[zeilen.length - 1] = letzte + zusatz;
+    else zeilen.push(zusatz.slice(LEGENDE_TRENNER.length));
+  }
+  return zeilen;
 }
 /** Kennzeichen hinter der geplanten Zeit eines Einsatzes mit „Abrechnen ohne Lohn“. */
 export const OHNE_LOHN_ZEICHEN = '*';
@@ -104,6 +126,23 @@ export const istOhneLohn = (e) => !!e && e.art === 'einsatz' && (e.status === 'o
 export function hatOhneLohn(gruppe) {
   return (gruppe || []).some((ma) => Object.values((ma && ma.tage) || {})
     .some((liste) => liste.some(istOhneLohn)));
+}
+
+/** Vermerk vor dem Klienten eines Einsatzes, dessen Klient die Leistungsgruppe „Verordnung §38“ hat. */
+export const VERMERK_VERORDNUNG_38 = '§38';
+
+/**
+ * Vermerk eines Einsatzes ('' = keiner): „§38“, wenn der Klient die Leistungsgruppe „Verordnung §38“
+ * hat (verordnung38: true) und der Einsatz abgerechnet wird – also immer, außer er ist abgesagt und
+ * trägt nicht „Abrechnen ohne Lohn“ (dann wird nichts abgerechnet).
+ */
+export const einsatzVermerk = (e) => (!!e && e.art === 'einsatz' && e.verordnung38 === true
+  && !(e.status === 'abgesagt' && !istOhneLohn(e)) ? VERMERK_VERORDNUNG_38 : '');
+
+/** Steht auf dieser Seite (Gruppe von Mitarbeitern) ein Einsatz mit dem Vermerk „§38“? */
+export function hatVerordnung38(gruppe) {
+  return (gruppe || []).some((ma) => Object.values((ma && ma.tage) || {})
+    .some((liste) => liste.some((e) => !!einsatzVermerk(e))));
 }
 
 /** Text rechts neben einem Einsatz mit „Abrechnen ohne Lohn“: geplante Stunden + *, z. B. „1,25*“. */
@@ -205,11 +244,14 @@ export function summenZusatz(ma) {
  * Darstellung eines Einsatzes (rein – testbar): Farbe, Text rechts, Schrift der Zahl, Durchstreichung.
  * strich: 'ganz' = abgesagt wie bisher (Zeile samt Zahl) · 'text' = abgesagt + „Abrechnen ohne Lohn“
  * (nur Klient und Zeit – die Zahl mit * bleibt lesbar, sie wird abgerechnet) · '' = keine.
+ * vermerk: „§38“ vor dem Klienten (Verordnung §38) – nur gesetzt, wenn er dasteht; alle übrigen
+ * Einsätze behalten ihren Aufbau.
  */
 export function eintragStil(e) {
   const abgesagt = e.status === 'abgesagt';
   const offen = e.status === 'offen';
   const ohneLohn = istOhneLohn(e);
+  const vermerk = einsatzVermerk(e);
   return {
     farbe: ohneLohn ? 'violett' : abgesagt ? 'grau' : offen ? 'orange' : 'blau',
     rechts: ohneLohn ? ohneLohnAnzeige(e)
@@ -217,6 +259,7 @@ export function eintragStil(e) {
     // fett: Zahl mit * („Abrechnen ohne Lohn“) oder bestätigte Zeit, die vom Plan abweicht
     fett: ohneLohn || istAbweichend(e),
     strich: abgesagt ? (ohneLohn ? 'text' : 'ganz') : '',
+    ...(vermerk ? { vermerk } : {}),
   };
 }
 
@@ -264,6 +307,15 @@ export function klientName(fields) {
   return feldText((fields || {}).Patient_Name).trim();
 }
 
+/** IDs der Klienten eines Einsatzes (Verknüpfung „Patient“). */
+export function klientIds(fields) {
+  const v = (fields || {}).Patient;
+  return (Array.isArray(v) ? v : [v])
+    .map((x) => (x && typeof x === 'object' ? x.id : x))
+    .map((x) => String(x || ''))
+    .filter(Boolean);
+}
+
 /**
  * Baut die Eingabe für erstelleWochenuebersichtPdf aus Airtable-Records.
  * Spalten = aktive Mitarbeiter mit mindestens einer Zeile in der Woche, nach Name sortiert.
@@ -271,10 +323,15 @@ export function klientName(fields) {
  * @param {Array<{id: string, fields: object}>} personal   Personal-Records
  * @param {{tage: string[], kw: number, jahr: number}} bereich  aus wochenBereich()/wocheZuDatum()
  * @param {Date|string|number} jetzt
+ * @param {Iterable<string>|null} [verordnung38]  IDs der Klienten mit Leistungsgruppe „Verordnung §38“
+ *   (api/_leistungsgruppe.js). Ohne Angabe trägt kein Einsatz den Vermerk.
  */
-export function baueWoche(besuche, personal, bereich, jetzt = Date.now()) {
+export function baueWoche(besuche, personal, bereich, jetzt = Date.now(), verordnung38 = null) {
   const nun = berlin(jetzt);
   const inWoche = new Set(bereich.tage);
+  const mitVerordnung38 = new Set(
+    verordnung38 && typeof verordnung38[Symbol.iterator] === 'function' ? verordnung38 : [],
+  );
 
   // Aktive Mitarbeiter -> Spalte (noch ohne Einträge)
   const spalten = new Map();
@@ -339,6 +396,9 @@ export function baueWoche(besuche, personal, bereich, jetzt = Date.now()) {
           // „Abrechnen ohne Lohn“ – auch am abgesagten Einsatz. Nur gesetzt, wenn angekreuzt
           // (alle übrigen Einträge behalten ihren Aufbau).
           ...(t.ohneLohn ? { ohneLohn: true } : {}),
+          // Klient mit Leistungsgruppe „Verordnung §38“ (wird anders abgerechnet). Nur gesetzt,
+          // wenn es zutrifft.
+          ...(klientIds(f).some((id) => mitVerordnung38.has(id)) ? { verordnung38: true } : {}),
         };
 
     for (const id of ids) {
@@ -382,7 +442,8 @@ export function baueWoche(besuche, personal, bereich, jetzt = Date.now()) {
  *   tage = 7 ISO-Daten Mo–So · mitarbeiter[].tage = { iso: [eintrag] }
  *   eintrag: { art:'einsatz', klient, von, bis, istMin, planMin,
  *              status:'bestaetigt'|'offen'|'geplant'|'abgesagt'|'ohneLohn', markiert,
- *              ohneLohn?: true (mit Haken „Abrechnen ohne Lohn“ – auch bei status 'abgesagt') }
+ *              ohneLohn?: true (mit Haken „Abrechnen ohne Lohn“ – auch bei status 'abgesagt'),
+ *              verordnung38?: true (Klient mit Leistungsgruppe „Verordnung §38“) }
  *          | { art:'abwesenheit', grund:'Krank'|'Urlaub'|'Gleitzeit'|'Abwesend', stundenMin }
  */
 export async function erstelleWochenuebersichtPdf({ kw, jahr, tage, stand, mitarbeiter }) {
@@ -426,10 +487,11 @@ export async function erstelleWochenuebersichtPdf({ kw, jahr, tage, stand, mitar
     // wie die meisten Zusatzzeilen einer Mitarbeiterin auf der Seite.
     const zusatz = gruppe.map(summenZusatz);
     const SUMME_H = 22 + 12 * Math.max(0, ...zusatz.map((z) => z.length));
-    // Legende: in der Regel eine Zeile; eine zweite nur, wenn abweichende Ist-Zeit UND * vorkommen.
+    // Legende: in der Regel eine Zeile; eine zweite nur, wenn abweichende Ist-Zeit UND * vorkommen
+    // oder der Zusatz zum Vermerk „§38“ nicht mehr in die Zeile passt.
     const logoBreite = logo ? 16 * (LOGO_BREITE / LOGO_HOEHE) : 0;
     const legende = legendeZeilen(
-      { abweichung: hatAbweichung(gruppe), ohneLohn: mitOhneLohn },
+      { abweichung: hatAbweichung(gruppe), ohneLohn: mitOhneLohn, verordnung38: hatVerordnung38(gruppe) },
       (t) => druckbreite(pdfText(t), font, 7.5),
       W - 2 * M - logoBreite - 6,
     );
@@ -543,15 +605,27 @@ function zeichneEintrag(page, e, x, y, breite, size, lineH, font, bold) {
   const rechts = pdfText(stil.rechts);
   const fontRechts = stil.fett ? bold : font; // Zahl mit * fett: fällt beim Übertragen in die Abrechnung auf
   const rw = fontRechts.widthOfTextAtSize(rechts, size);
-  const links = kuerzen(`${e.praefix}${e.klient} ${uhrKurz(e.von)}–${uhrKurz(e.bis)}`, font, size, breite - rw - 8);
+  // Vermerk „§38“ (Klient mit Verordnung §38): gelbes Feld mit Rahmen ganz links; Klient und Zeit
+  // rücken um seine Breite ein. Ohne Vermerk ist der Einzug 0 – die Zeile steht, wie sie stand.
+  const vermerk = pdfText(stil.vermerk || '');
+  const feldBreite = vermerk ? bold.widthOfTextAtSize(vermerk, size) + 2 * VERMERK_RAND : 0;
+  const einzug = vermerk ? feldBreite + VERMERK_ABSTAND : 0;
+  const links = kuerzen(`${e.praefix}${e.klient} ${uhrKurz(e.von)}–${uhrKurz(e.bis)}`, font, size, breite - rw - 8 - einzug);
   if (e.markiert && !abgesagt) {
     page.drawRectangle({ x: x - 2, y: y - 2.5, width: breite + 4, height: lineH - 1, color: F.gelb });
   }
-  page.drawText(links, { x, y, size, font, color: farbe });
+  if (vermerk) {
+    page.drawRectangle({
+      x, y: y - size * 0.22 - 0.4, width: feldBreite, height: size * 0.94 + 1.6,
+      color: F.gelb, borderColor: F.schwarz, borderWidth: VERMERK_RAHMEN,
+    });
+    page.drawText(vermerk, { x: x + VERMERK_RAND, y, size, font: bold, color: F.schwarz });
+  }
+  page.drawText(links, { x: x + einzug, y, size, font, color: farbe });
   page.drawText(rechts, { x: x + breite - rw, y, size, font: fontRechts, color: farbe });
   if (stil.strich) {
     // 'ganz': abgesagt wie bisher · 'text': nur Klient und Zeit, die Zahl mit * bleibt lesbar
-    const ende = stil.strich === 'text' ? x + font.widthOfTextAtSize(links, size) : x + breite;
-    page.drawLine({ start: { x, y: y + size * 0.3 }, end: { x: ende, y: y + size * 0.3 }, thickness: 0.6, color: farbe });
+    const ende = stil.strich === 'text' ? x + einzug + font.widthOfTextAtSize(links, size) : x + breite;
+    page.drawLine({ start: { x: x + einzug, y: y + size * 0.3 }, end: { x: ende, y: y + size * 0.3 }, thickness: 0.6, color: farbe });
   }
 }
