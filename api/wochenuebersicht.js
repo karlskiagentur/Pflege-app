@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { airtable, fetchAll, fetchAllOptional, sendError, reportError, esc, TABLES } from './_lib.js';
 import { wochenBereich, wocheZuDatum, BESUCHE_PFLICHTFELDER, BESUCHE_FELDER_OPTIONAL } from './_dienstplan.js';
 import { baueWoche, erstelleWochenuebersichtPdf, MA_NAME_VOLLSTAENDIG_FELD } from './_wochenuebersicht.js';
+import { LEISTUNGSGRUPPE_ABFRAGE, LEISTUNGSGRUPPE_FELD_ID, klientenMitVerordnung38 } from './_leistungsgruppe.js';
 import { neuesteZuerst } from './stundenzettel.js';
 
 // Interner Hook (Airtable-Automation "Status = Erstellen" -> Webhook), KEIN Session-Token-Flow:
@@ -76,8 +77,26 @@ export default async function handler(req, res) {
       personalLaden(),
     ]);
 
+    // 2b) Klienten mit Leistungsgruppe „Verordnung §38“ – sie werden anders abgerechnet, ihre
+    //     Einsätze tragen auf dem Blatt den Vermerk „§38“. Gelesen wird EINE Spalte der Klienten
+    //     über ihre Feld-ID (umbenennungsfest), bewusst erst NACH den Einsätzen und nicht
+    //     gleichzeitig (Airtable erlaubt 5 Anfragen je Sekunde). Gibt es die Spalte nicht mehr
+    //     (422), entsteht das Blatt trotzdem – ohne Vermerk, mit Alarm an den Betreiber. Jeder
+    //     andere Fehler (Überlast, Störung) läuft wie bei den Einsätzen in den Fehlerpfad: lieber
+    //     „Fehler“ und ein zweiter Versuch als ein Blatt, auf dem der Vermerk still fehlt.
+    const verordnung38Laden = async () => {
+      try {
+        return klientenMitVerordnung38(await fetchAll(TABLES.PATIENTEN, LEISTUNGSGRUPPE_ABFRAGE));
+      } catch (e) {
+        if (!e || e.status !== 422) throw e;
+        try { reportError('api/wochenuebersicht', `Spalte "Leistungsgruppe" der Klienten (${LEISTUNGSGRUPPE_FELD_ID}) nicht lesbar - Blatt ohne Vermerk "§38" erzeugt`, { status: e.status }); } catch (_) { /* Alarm darf das Blatt nicht verhindern */ }
+        return new Set();
+      }
+    };
+    const verordnung38 = await verordnung38Laden();
+
     const jetzt = Date.now();
-    const daten = baueWoche(besuche, personal, bereich, jetzt);
+    const daten = baueWoche(besuche, personal, bereich, jetzt, verordnung38);
     const stand = new Date(jetzt).toLocaleString('de-DE', {
       day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
       timeZone: 'Europe/Berlin',
