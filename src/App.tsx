@@ -31,6 +31,8 @@ import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero } from '
 // Hinweise des Büros für die Pflegekraft: Einsatzhinweis (einmalig, am Einsatz) und Kundenhinweis (dauerhaft, beim
 // Klienten) – nur Mitarbeiter-App.
 import { einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient } from '../api/_hinweis';
+// Status-Karte der Klienten-Startseite: Leistungsgruppe des Klienten (Spalte hieß bisher „Pflegegrad“).
+import { statusKarte } from './leistungsgruppe';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
 const START_ZIEL: PushZiel | null = typeof window !== 'undefined' ? zielAusAdresse(window.location.search) : null;
@@ -276,6 +278,24 @@ function EinsatzHinweis({ t, klein = false, rand = 'mt-3' }: { t: any; klein?: b
     <div className={`space-y-1.5 ${rand}`}>
       {kunde && <HinweisKasten art="kunde" text={kunde} klein={klein} />}
       {einsatz && <HinweisKasten art="einsatz" text={einsatz} klein={klein} />}
+    </div>
+  );
+}
+
+// --- STATUS-KARTE DER KLIENTEN-STARTSEITE (Wunsch Geschäftsleitung 09.12.2026) ---
+// Zeigt die Leistungsgruppe des Klienten: Pflegegrad 1–5, Verordnung §38, Privatversichert oder Privatkunde – die
+// Auswahl des Büros im Reiter „Klienten“. Die Spalte hieß bisher „Pflegegrad“; gelesen wird der neue und der alte
+// Name. Bezeichnungen mit einem langen Wort stehen kleiner da und laufen nie über den Kartenrand; alle bisherigen
+// sehen exakt aus wie vorher (Regel: src/leistungsgruppe.ts).
+function StatusKarte({ klient }: { klient: any }) {
+  const karte = statusKarte(klient);
+  return (
+    <div className="bg-[#d2c2ad] rounded-[2rem] p-7 text-white shadow-md flex justify-between items-center">
+      <div className={karte.huelle}>
+        <p className="text-[10px] uppercase font-bold opacity-80 mb-1 tracking-widest">Status</p>
+        <h2 className={karte.schrift}>{karte.text}</h2>
+      </div>
+      <CalendarIcon size={28} className={karte.zeichen} />
     </div>
   );
 }
@@ -3010,13 +3030,8 @@ export default function App() {
                 <span className="text-sm font-bold text-[#6b5f4e]">Für Benachrichtigungen: App über das Teilen-Symbol zum Home-Bildschirm hinzufügen und dort öffnen.</span>
             </div>
         )}
-        <div className="bg-[#d2c2ad] rounded-[2rem] p-7 text-white shadow-md flex justify-between items-center">
-            <div>
-                <p className="text-[10px] uppercase font-bold opacity-80 mb-1 tracking-widest">Status</p>
-                <h2 className="text-3xl font-black">{getValueOr(patientData, 'Pflegegrad')}</h2>
-            </div>
-            <CalendarIcon size={28}/>
-        </div>
+        {/* STATUS: Leistungsgruppe des Klienten (bisher Spalte „Pflegegrad“) */}
+        <StatusKarte klient={patientData} />
         
         <section className="space-y-4">
             <div className="flex justify-between items-center border-l-4 border-[#dccfbc] pl-4">
