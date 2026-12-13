@@ -3,6 +3,7 @@ import { mitteilungenFuer } from './_mitteilungen.js';
 import { ohneLohnFelder } from './_abrechnung.js';
 import { fuerKlientSichtbar, heuteBerlin } from './_freigabe.js';
 import { hinweisFelder } from './_hinweis.js';
+import { zugangsbriefFelder } from './_zugang.js';
 
 // Datensparsamkeit: Diese Felder braucht die Klienten-App nicht (keine Anzeige, keine Logik).
 // Sie bleiben in Airtable unverändert, werden aber nicht mehr an das Endgerät übertragen.
@@ -15,6 +16,7 @@ export const INTERNE_FELDER = {
     'Push_Subscription', 'invite_qr', 'invite_requested',              // Systemfelder
     'Geo_Lat', 'Geo_Lng', 'Geo_Adresse', 'Zuletzt_aktiv',               // interne Auswertung
     'Name vollständig',                                                 // voller Name NUR für den gedruckten Wochendienstplan
+    'Zugangsbrief', 'Zugangsbrief Stand', 'Zugangsbrief_PDF',           // Zugangsbrief ans Büro (Brief enthält die PIN)
   ],
   besuch: [
     'Notiz_Intern', 'Hervorhebung', 'Plan_Tag_Key',                     // interne Dienstplanung
@@ -48,6 +50,11 @@ export const NUR_MITARBEITER_FELDER = {
 // (auch nach einer Umbenennung): hinweisFelder in _hinweis.js. Das gilt für die Termine UND für den eigenen
 // Datensatz des Klienten (dort steht der Kundenhinweis selbst).
 // Die Mitarbeiter-App bekommt beide über /api/ma-termine und zeigt sie unter Klient und Adresse.
+
+// Zugangsbrief (Wunsch der Geschäftsleitung 13.12.2026): Die Spalten „Zugangsbrief“, „Zugangsbrief Stand“ und das
+// interne Feld „Zugangsbrief_PDF“ (der Brief mit der PIN liegt dort kurz für den Versand ans Büro) gehen NIE an ein
+// Gerät – entfernt wird jede Spalte mit „Zugangsbrief“ im Namen (auch nach einer Umbenennung) und jedes Feld, in dem
+// ein Zugangsbrief als Anhang liegt: zugangsbriefFelder in _zugang.js.
 
 // Zweite Sicherung für den vollständigen Klientennamen (Wochendienstplan): Jedes Feld, dessen
 // Name auf „vollständig“ passt, wird entfernt – auch wenn es in Airtable umbenannt wurde oder
@@ -125,7 +132,10 @@ export default async function handler(req, res) {
     // Format exakt wie der bisherige Aggregator get_full_app_data (nur ohne interne Felder)
     res.status(200).json({
       data: {
-        patienten_daten: ohneFelder(patient, [...INTERNE_FELDER.patient, ...vollNameFelder(patient), ...hinweisFelder(patient && patient.fields)]),
+        patienten_daten: ohneFelder(
+          ohneFelder(patient, [...INTERNE_FELDER.patient, ...vollNameFelder(patient), ...hinweisFelder(patient && patient.fields)]),
+          zugangsbriefFelder(patient && patient.fields), // Zugangsbrief (enthält die PIN): nie an ein Gerät
+        ),
         kontakte,
         // Sperrliste + Schutznetz für Druck-Links (auch unter anderem Feldnamen)
         besuche: besuche.filter((b) => fuerKlientSichtbar(b && b.fields, heute)).map((b) => ohneDruckLinks(ohneFelder(b, [

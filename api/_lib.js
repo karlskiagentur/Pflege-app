@@ -219,6 +219,19 @@ export function cronErlaubt(req, res, source) {
   return true;
 }
 
+// --- Hook-Schutz ------------------------------------------------------------
+// Interne Hooks (Airtable-Automation -> /api/...): gemeinsamer Schlüssel im Header X-Hook-Secret
+// (Env STUNDENZETTEL_SECRET, dieselbe wie bei Stundenzettel und Wochendienstplan). Zeitkonstanter
+// Vergleich; fehlt die Variable oder ist sie kürzer als 16 Zeichen, wird immer abgelehnt (nie offen).
+// Verglichen werden Bytes gleicher Länge – ein Header mit Sonderzeichen wird abgelehnt statt einen
+// Fehler auszulösen. Regel wie hookErlaubt in api/wochenuebersicht.js.
+export function hookErlaubt(req) {
+  const soll = Buffer.from(String(process.env.STUNDENZETTEL_SECRET || ''));
+  const kopf = (req && req.headers && (req.headers['x-hook-secret'] || req.headers['X-Hook-Secret'])) || '';
+  const ist = Buffer.from(String(Array.isArray(kopf) ? kopf[0] : kopf));
+  return soll.length >= 16 && ist.length === soll.length && timingSafeEqual(ist, soll);
+}
+
 // --- Auth-Helfer ------------------------------------------------------------
 function bearer(req) {
   const h = (req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
