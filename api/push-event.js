@@ -1,17 +1,24 @@
 import webpush from 'web-push';
 import { airtable, fetchAll, sendInfoCopy, reportError, TABLES } from './_lib.js';
 import { lohnUploadPush } from './_lohn.js';
-import { pushNutzlast, einsatzZeitText } from './_push.js';
+import { pushNutzlast, einsatzZeitText, einsatzBei, mitarbeiterEinsatzText } from './_push.js';
 import { MITTEILUNGEN, zielgruppeNormal, mitteilungText } from './_mitteilungen.js';
-import { abwesenheit, abwesenheitsGrund } from './_zeitkonto.js';
-import { fuerMitarbeiterSichtbar, heuteBerlin } from './_freigabe.js';
+import { abwesenheit } from './_zeitkonto.js';
+import { fuerMitarbeiterSichtbar, vorAbsageSichtbar, heuteBerlin, MELDUNG_OFFEN, meldungOffen, anfrageLaeuft } from './_freigabe.js';
+
+// Die Texte für die Pflegekraft stehen in api/_push.js; von hier weiter erreichbar wie bisher.
+export { mitarbeiterEinsatzText };
 
 // Push-Ereignisse aus den Airtable-Automationen: { type, recordId }.
 //   besuch         Termin freigegeben (Push_senden = "Senden") -> Klient + eingeplanter Mitarbeiter
 //                  (erst damit sieht die Pflegekraft einen künftigen Einsatz, api/_freigabe.js)
 //                  (Urlaub/Abwesenheit, eigene Zeile ohne Klient: nur der Mitarbeiter)
+//                  (Status "Anfrage" = Terminanfrage an den Klienten: NUR der Klient. Die Pflegekraft erfährt
+//                  erst nach der Bestätigung davon - Haken "MA_Meldung_offen", api/_freigabe.js; bestätigt der
+//                  Klient in der App, meldet es /api/service-submit über api/_bestaetigung.js)
 //   absage         Termin abgesagt (Status "Abgesagt")         -> eingeplanter Mitarbeiter (nur wenn er
-//                  den Einsatz schon sehen konnte - nicht bei noch nicht freigegebener Planung)
+//                  den Einsatz schon sehen konnte - nicht bei noch nicht freigegebener Planung und nicht
+//                  bei einer Terminanfrage, von der er noch nichts weiß)
 //   dokument       Dokument freigegeben                         -> Klient
 //   mitteilung     Mitteilung auf "Senden"                      -> laut Zielgruppe + Verknüpfte
 //   terminanfrage  Anfrage eines Klienten (E-Mail ans Büro)     -> bei Änderungswunsch: Mitarbeiter des Termins
@@ -110,33 +117,6 @@ async function sendToAll(empfaenger) {
   return { gesendet, fehlgeschlagen, details };
 }
 
-// Klartext eines Einsatzes für Mitarbeiter: "Grundpflege bei Frau M."
-function einsatzBei(f) {
-  const taetigkeit = txt(f['Tätigkeit']).trim() || 'Einsatz';
-  const klient = txt(f.Patient_Name).trim();
-  return klient ? `${taetigkeit} bei ${klient}` : taetigkeit;
-}
-
-/** Push-Texte für den eingeplanten Mitarbeiter (deutsche Zeit, mit Datum). */
-export function mitarbeiterEinsatzText(anlass, fields) {
-  const f = fields || {};
-  const wann = einsatzZeitText(f);
-  // Satzende ohne doppelten Punkt: ohne Uhrzeit endet die Zeitangabe schon mit „09.11.“.
-  const satz = (s) => (s.endsWith('.') ? s : `${s}.`);
-  // Urlaub/Abwesenheit (eigene Zeile ohne Klient) ist kein Einsatz: eigener Text, z. B. wenn das
-  // Büro einen eingetragenen Urlaub wieder absagt -> „Urlaub abgesagt“ statt „Einsatz abgesagt“.
-  const art = abwesenheit(f);
-  const grund = art ? abwesenheitsGrund(art, txt(f['Tätigkeit'])) : '';
-  const was = art ? (grund ? `${art} (${grund})` : art) : einsatzBei(f);
-  const titel = art
-    ? { Abgesagt: `${art} abgesagt`, 'Geändert': `${art} geändert`, Neu: `${art} eingetragen` }
-    : { Abgesagt: 'Einsatz abgesagt', 'Geändert': 'Einsatz geändert', Neu: 'Neuer Einsatz' };
-  const mitZeit = wann ? `${was} ${wann}` : was;
-  if (anlass === 'Abgesagt') return { titel: titel.Abgesagt, text: `${mitZeit} wurde abgesagt.` };
-  if (anlass === 'Geändert') return { titel: titel['Geändert'], text: wann ? satz(`${was} ist jetzt ${wann}`) : `${was} wurde geändert.` };
-  return { titel: titel.Neu, text: satz(mitZeit) };
-}
-
 // Mitarbeiter eines Einsatzes (eingeplant + ggf. Vertretung), nur aktive, ohne Doppelte.
 async function einsatzMitarbeiter(f) {
   const liste = [];
@@ -153,8 +133,21 @@ async function einsatzMitarbeiter(f) {
 // markiert, sah jeder Lauf die Zeile noch auf „Senden“ und schickte den Push erneut (doppelte
 // Meldungen an Klient und Pflegekraft). Schlägt danach etwas fehl, wird der Betreiber alarmiert; es gibt
 // bewusst kein automatisches Zurücksetzen auf „Senden“ (das würde die Automation ohne Ende auslösen).
-async function freigabeBelegen(tabelle, id) {
-  await airtable(`${tabelle}/${id}`, { method: 'PATCH', body: JSON.stringify({ fields: { Push_senden: 'Gesendet' } }) });
+// zusatz: weitere Felder im SELBEN Schreibzugriff - der Haken „MA_Meldung_offen“ einer Terminanfrage (gesetzt
+// oder entfernt, api/_freigabe.js). Nimmt Airtable das Feld nicht an (422, z. B. umbenannt oder gelöscht), wird
+// nur die Freigabe belegt und der Betreiber alarmiert; die Antwort false sagt dem Aufrufer: ohne Haken weiter.
+async function freigabeBelegen(tabelle, id, zusatz = null) {
+  const schreiben = (fields) => airtable(`${tabelle}/${id}`, { method: 'PATCH', body: JSON.stringify({ fields }) });
+  if (!zusatz) { await schreiben({ Push_senden: 'Gesendet' }); return true; }
+  try {
+    await schreiben({ Push_senden: 'Gesendet', ...zusatz });
+    return true;
+  } catch (e) {
+    if (!e || e.status !== 422) throw e;
+    reportError('api/push-event', `Besuche: Feld ${Object.keys(zusatz).join(', ')} lässt sich nicht schreiben (fehlt oder umbenannt?) - Freigabe ohne den Haken belegt, Terminanfragen laufen wie früher`, { status: e.status });
+    await schreiben({ Push_senden: 'Gesendet' });
+    return false;
+  }
 }
 
 export default async function handler(req, res) {
@@ -203,7 +196,27 @@ export default async function handler(req, res) {
       const istAbwesenheit = !!abwesenheit(f);
       const patientIds = f.Patient || [];
       if (!istAbwesenheit && patientIds.length === 0) { res.status(200).json({ status: 'skipped', grund: 'Kein Klient verknüpft' }); return; }
-      await freigabeBelegen(gateTable, recordId);
+      // Terminanfrage an den Klienten (Status „Anfrage“ - Wunsch der Geschäftsleitung 14.12.2026, Regel in
+      // api/_freigabe.js): Der Klient wird gefragt, die Pflegekraft erfährt erst nach der Bestätigung davon. Der
+      // Haken „MA_Meldung_offen“ hält das am Einsatz fest - im SELBEN Schreibzugriff wie „Gesendet“, also bevor
+      // irgendein Push rausgeht. offen: Der Haken steht schon (die Pflegekraft weiß von dem Einsatz noch nichts).
+      const offen = !istAbwesenheit && meldungOffen(f);
+      // Die Pflegekraft wartet bei Status „Anfrage“ - mit zwei Ausnahmen wie bisher: Das Büro meldet eine Absage,
+      // oder es ändert einen Einsatz, den sie schon kennt (Hervorhebung „Änderung“, kein Haken): Die Änderung
+      // muss sie sofort erfahren, sonst steht sie zur alten Zeit vor der Tür.
+      const maSollWarten = !istAbwesenheit && status === 'Anfrage' && anlass !== 'Abgesagt' && (anlass !== 'Geändert' || offen);
+      // Wird eine Anfrage abgesagt, von der die Pflegekraft nie erfahren hat, geht sie auch die Absage nichts an.
+      const maGrundsaetzlich = status !== 'Abgesagt' && !(offen && anlass === 'Abgesagt');
+      // Informiert dieses „Senden“ die Pflegekraft (das Büro hat z. B. nach einem Anruf selbst auf „Bestätigt“
+      // gestellt), kommt der Haken wieder weg.
+      let hakenNeu = null;
+      if (maSollWarten) hakenNeu = { [MELDUNG_OFFEN]: true };
+      else if (offen && maGrundsaetzlich) hakenNeu = { [MELDUNG_OFFEN]: false };
+      const gemerkt = await freigabeBelegen(gateTable, recordId, hakenNeu);
+      // Haken nicht speicherbar: Der Einsatz stünde dann ohne jede Meldung in der App der Pflegekraft - lieber
+      // wie früher sofort informieren (der Betreiber ist alarmiert).
+      const maWartet = maSollWarten && gemerkt;
+      const maJetzt = maGrundsaetzlich && !maWartet;
       // Urlaub/Abwesenheit (eigene Zeile ohne Klient, Spalte „Abwesend/Urlaub“): Push nur an die
       // Pflegekraft („Urlaub eingetragen – Urlaub am Mo, 09.11.“), nie an einen Klienten. Danach
       // steht die Freigabe auf „Gesendet“ (bleibt nicht auf „Senden“ hängen).
@@ -233,14 +246,19 @@ export default async function handler(req, res) {
         hinzufuegen(empfaenger, await loadRec(TABLES.PATIENTEN, patientIds[0]), pushNutzlast(TITLE, message, 'termine'));
         // Zusätzlich die Mitarbeiter des Einsatzes - mit eigenem Text (Einsatz, Klient,
         // Datum, Uhrzeit). Ist der Termin bereits "Abgesagt", hat sie die Automation
-        // "Push an Pfleger bei Stornierung" schon informiert (kein zweiter Push).
+        // "Push an Pfleger bei Stornierung" schon informiert (kein zweiter Push). Bei einer Terminanfrage
+        // an den Klienten bekommen sie hier nichts - ihre Meldung kommt mit der Bestätigung.
         const vorher = empfaenger.size;
-        if (status !== 'Abgesagt') {
-          const ma = mitarbeiterEinsatzText(anlass, f);
+        if (maJetzt) {
+          // Stand der Haken noch, kennt die Pflegekraft den Einsatz nicht: Für sie ist er neu - auch wenn das
+          // Büro dem Klienten gerade eine Änderung meldet.
+          const ma = mitarbeiterEinsatzText(offen && anlass === 'Geändert' ? 'Neu' : anlass, f);
           const nutzlast = pushNutzlast(ma.titel, ma.text, 'plan');
           for (const p of await einsatzMitarbeiter(f)) hinzufuegen(empfaenger, p, nutzlast);
         }
-        infoKopie = { typ: 'Termin', empfaenger: empfaenger.size > vorher ? 'Klient + zugeteilter Mitarbeiter' : 'Klient' };
+        let kopieAn = empfaenger.size > vorher ? 'Klient + zugeteilter Mitarbeiter' : 'Klient';
+        if (maWartet) kopieAn = 'Klient (zugeteilter Mitarbeiter erst nach der Bestätigung)';
+        infoKopie = { typ: 'Termin', empfaenger: kopieAn };
       }
 
     } else if (type === 'absage') {
@@ -252,20 +270,29 @@ export default async function handler(req, res) {
       if (txt(f.Status) !== 'Abgesagt') { res.status(200).json({ status: 'skipped', grund: 'Termin nicht abgesagt' }); return; }
       // Noch nicht freigegebene Planung (api/_freigabe.js): Die Pflegekraft kennt den Einsatz nicht -
       // eine Absage wäre die erste Meldung dazu. Kein Push, keine Sperre.
-      if (!fuerMitarbeiterSichtbar(f, heuteBerlin())) { res.status(200).json({ status: 'skipped', grund: 'Einsatz war noch nicht freigegeben' }); return; }
+      // Dasselbe gilt für eine künftige Terminanfrage an den Klienten, von der die Pflegekraft noch nichts weiß.
+      // Maßgeblich ist, ob sie den Einsatz VOR der Absage sehen konnte (eine Anfrage für heute stand im Tagesplan).
+      if (!vorAbsageSichtbar(f, heuteBerlin())) {
+        res.status(200).json({ status: 'skipped', grund: anfrageLaeuft(f) ? 'Pflegekraft wusste von der Terminanfrage noch nichts' : 'Einsatz war noch nicht freigegeben' }); return;
+      }
       const zuletzt = Date.parse(txt(f.Push_Absage_MA_Am));
       if (Number.isFinite(zuletzt) && Date.now() - zuletzt < ABSAGE_SPERRE_MS) {
         res.status(200).json({ status: 'skipped', grund: 'Bereits benachrichtigt' }); return;
       }
       // Sperre zuerst setzen (verhindert Doppel-Pushs bei zeitgleichen Auslösungen). Fehlt
       // das Feld, geht der Push trotzdem raus - der Betreiber wird alarmiert.
+      // Stand der Haken „MA_Meldung_offen“ noch (offene Anfrage für heute - sie stand im Tagesplan), kommt er im
+      // selben Schreibzugriff weg: Mit dieser Meldung weiß die Pflegekraft Bescheid, und der Einsatz bleibt als
+      // „abgesagt“ in ihrem Plan stehen, statt kommentarlos zu verschwinden.
+      const sperre = { Push_Absage_MA_Am: new Date().toISOString() };
+      if (meldungOffen(f)) sperre[MELDUNG_OFFEN] = false;
       try {
         await airtable(`${TABLES.BESUCHE}/${recordId}`, {
-          method: 'PATCH', body: JSON.stringify({ fields: { Push_Absage_MA_Am: new Date().toISOString() } }),
+          method: 'PATCH', body: JSON.stringify({ fields: sperre }),
         });
       } catch (e) {
         if (!e || e.status !== 422) throw e;
-        reportError('api/push-event', 'Besuche: Feld Push_Absage_MA_Am fehlt - Absage-Push ohne Sperre', { status: e.status });
+        reportError('api/push-event', `Besuche: Feld ${Object.keys(sperre).join(' oder ')} fehlt - Absage-Push ohne Sperre`, { status: e.status });
       }
       const ma = mitarbeiterEinsatzText('Abgesagt', f);
       message = ma.text;
@@ -308,7 +335,10 @@ export default async function handler(req, res) {
       if (!besuch) { res.status(200).json({ status: 'skipped', grund: 'Kein betroffener Termin' }); return; }
       const bf = besuch.fields || {};
       // Noch nicht freigegebene Planung: Die Pflegekraft kennt den Einsatz nicht (E-Mail ans Büro läuft).
-      if (!fuerMitarbeiterSichtbar(bf, heuteBerlin())) { res.status(200).json({ status: 'skipped', grund: 'Einsatz noch nicht freigegeben: nur E-Mail ans Büro' }); return; }
+      // Ebenso bei einer Terminanfrage des Büros, die der Klient ändern möchte: Die Pflegekraft weiß davon noch nichts.
+      if (!fuerMitarbeiterSichtbar(bf, heuteBerlin())) {
+        res.status(200).json({ status: 'skipped', grund: anfrageLaeuft(bf) ? 'Terminanfrage noch nicht bestätigt: nur E-Mail ans Büro' : 'Einsatz noch nicht freigegeben: nur E-Mail ans Büro' }); return;
+      }
       const wann = einsatzZeitText(bf);
       message = `${einsatzBei(bf)}${wann ? ` ${wann}` : ''}: Der Klient wünscht eine Änderung. Das Büro klärt den neuen Termin.`;
       const nutzlast = pushNutzlast('Änderungswunsch', message, 'plan');

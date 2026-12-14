@@ -25,6 +25,7 @@ export const INTERNE_FELDER = {
     'Push_senden', 'Meldungen',                                         // Push-Steuerung, interne Meldungen
     'Pfleger_Druck_Link', 'Dienstplan_Druck_Link', 'Dienstplan drucken', // Druck-Links des Büros (Schlüssel!)
     'Push_Absage_MA_Am',                                                // Push-Sperre (intern)
+    'MA_Meldung_offen',                                                 // Haken „Pflegekraft weiß von der Terminanfrage noch nichts“ (intern, api/_freigabe.js)
     'Urlaubsantrag',                                                    // Verweis Urlaubsantrag -> Dienstplan (intern)
   ],
   dokument: ['Drive_Link', 'Push_Gesendet', 'Push_senden'],

@@ -187,7 +187,7 @@ test('Termin-Freigabe: Klient bekommt seinen Text, der Mitarbeiter einen eigenen
   assert.deepEqual(log.patches.map((p) => p.fields), [{ Push_senden: 'Gesendet' }]);
 });
 
-test('Termin-Freigabe mit Status „Anfrage“: Der Klient wird um eine Antwort gebeten (Meldung 29.11.2026)', async () => {
+test('Termin-Freigabe mit Status „Anfrage“: Der Klient wird um eine Antwort gebeten (Meldung 29.11.2026) - die Pflegekraft erfährt es erst nach der Bestätigung (Meldung 14.12.2026)', async () => {
   pushes.length = 0;
   const log = welt({ besuch: einsatz({ Push_senden: 'Senden', Status: 'Anfrage' }) });
   const res = await senden('besuch', 'recBesPushTest001');
@@ -195,14 +195,20 @@ test('Termin-Freigabe mit Status „Anfrage“: Der Klient wird um eine Antwort 
   const kl = pushes.find((p) => p.endpoint.endsWith('/pat'));
   assert.equal(kl.body, 'Terminanfrage: "Grundpflege" am 03.11.2026, 08:00. Bitte in der App bestätigen oder ändern.');
   assert.equal(kl.ziel, 'termine', 'öffnet den Besuchs-Planer mit den Knöpfen');
-  assert.equal(pushes.find((p) => p.endpoint.endsWith('/ma1')).title, 'Neuer Einsatz', 'Text für den Mitarbeiter unverändert');
-  assert.deepEqual(log.patches.map((p) => p.fields), [{ Push_senden: 'Gesendet' }]);
-  // „Geplant“ und „Bestätigt“ bleiben „Neuer Termin“
+  // Bis 14.12.2026 bekam die Pflegekraft hier sofort „Neuer Einsatz“ - obwohl der Klient noch gar nicht zugesagt
+  // hatte („Sonst kommen die Mitarbeiter durcheinander“). Jetzt geht die Anfrage NUR an den Klienten; der Haken
+  // „MA_Meldung_offen“ merkt sich, dass die Meldung an die Pflegekraft noch aussteht
+  // (tests/anfrage-bestaetigung.test.mjs).
+  assert.deepEqual(pushes.map((p) => p.endpoint.split('/').pop()), ['pat'], 'nur der Klient');
+  assert.deepEqual(log.patches.map((p) => p.fields), [{ Push_senden: 'Gesendet', MA_Meldung_offen: true }]);
+  // „Geplant“ und „Bestätigt“ bleiben „Neuer Termin“ - und die Pflegekraft bekommt wie bisher sofort ihren Text
   for (const status of ['Geplant', 'Bestätigt']) {
     pushes.length = 0;
-    welt({ besuch: einsatz({ Push_senden: 'Senden', Status: status }) });
+    const log2 = welt({ besuch: einsatz({ Push_senden: 'Senden', Status: status }) });
     await senden('besuch', 'recBesPushTest001');
     assert.equal(pushes.find((p) => p.endpoint.endsWith('/pat')).body, 'Neuer Termin: "Grundpflege" am 03.11.2026, 08:00', status);
+    assert.equal(pushes.find((p) => p.endpoint.endsWith('/ma1')).title, 'Neuer Einsatz', `Text für den Mitarbeiter unverändert (${status})`);
+    assert.deepEqual(log2.patches.map((p) => p.fields), [{ Push_senden: 'Gesendet' }], status);
   }
 });
 
