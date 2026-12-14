@@ -169,6 +169,7 @@ test('App.tsx: Reiter heißt „Abwesenheit“, Formular mit Urlaub/Krank, sende
   assert.ok(!/alert\('Fehler beim (Laden der Urlaubsanträge|Senden des Urlaubsantrags)/.test(app), 'Fehler stehen im Reiter, kein alert');
   // Abmelden verwirft auch das Formular (nächster Nutzer am Gerät sieht nichts)
   assert.ok(app.includes("setUrlaubVon(''); setUrlaubBis(''); setUrlaubNotiz(''); setUrlaubArt('Urlaub'); setUrlaubFehler('');\n    maLetzterAbrufRef.current = 0;"));
-  // Klienten-App unverändert (eigener Reiter „Urlaub“ für Abwesenheiten des Klienten)
-  assert.ok(app.includes("{ id: 'urlaub', icon: Plane, label: 'Urlaub' } ].map((t) => ("));
+  // Klienten-App unverändert (eigener Reiter „Urlaub“ für Abwesenheiten des Klienten). Seit dem 14.12.2026 kann
+  // rechts daneben der Reiter „News“ stehen (tests/news.test.mjs) – die Liste endet deshalb nicht mehr bei „Urlaub“.
+  assert.ok(app.includes("{ id: 'urlaub', icon: Plane, label: 'Urlaub' },"));
 });
