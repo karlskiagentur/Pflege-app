@@ -1,5 +1,6 @@
 import webpush from 'web-push';
 import { airtable, TABLES } from './_lib.js';
+import { abwesenheit, abwesenheitsGrund } from './_zeitkonto.js';
 
 // Web-Push an EINEN Mitarbeiter (Personal.Push_Subscription) - gleiche VAPID-Daten wie
 // api/push-event.js. Konfiguriert wird erst beim ersten Versand: ein fehlender Schlüssel
@@ -65,6 +66,43 @@ export function einsatzZeitText(fields) {
   const von = typeof vonRoh === 'string' ? vonRoh : (vonRoh && vonRoh.name) || '';
   const uhr = /^\d{1,2}:\d{2}$/.test(von) ? ` um ${zwei(von.split(':')[0])}:${von.split(':')[1]} Uhr` : '';
   return `am ${WOCHENTAGE[tag]}, ${m[3]}.${m[2]}.${uhr}`;
+}
+
+// --- Texte für Mitarbeiter-Pushs zu einem Einsatz --------------------------------------
+// Stehen hier (und nicht in api/push-event.js), damit auch /api/service-submit sie nutzen kann: Bestätigt der
+// Klient eine Terminanfrage, bekommt die Pflegekraft von dort ihre Meldung (api/_bestaetigung.js).
+// Lookup-/Auswahl-Felder tolerant als Text lesen (Liste, Auswahl-Objekt { name } oder Text).
+const einsatzFeldText = (v) => {
+  const x = Array.isArray(v) ? (v[0] ?? '') : (v ?? '');
+  return String(x && typeof x === 'object' && 'name' in x ? x.name : x);
+};
+
+/** Klartext eines Einsatzes für Mitarbeiter: "Grundpflege bei Frau M." */
+export function einsatzBei(fields) {
+  const f = fields || {};
+  const taetigkeit = einsatzFeldText(f['Tätigkeit']).trim() || 'Einsatz';
+  const klient = einsatzFeldText(f.Patient_Name).trim();
+  return klient ? `${taetigkeit} bei ${klient}` : taetigkeit;
+}
+
+/** Push-Texte für den eingeplanten Mitarbeiter (deutsche Zeit, mit Datum). */
+export function mitarbeiterEinsatzText(anlass, fields) {
+  const f = fields || {};
+  const wann = einsatzZeitText(f);
+  // Satzende ohne doppelten Punkt: ohne Uhrzeit endet die Zeitangabe schon mit „09.11.“.
+  const satz = (s) => (s.endsWith('.') ? s : `${s}.`);
+  // Urlaub/Abwesenheit (eigene Zeile ohne Klient) ist kein Einsatz: eigener Text, z. B. wenn das
+  // Büro einen eingetragenen Urlaub wieder absagt -> „Urlaub abgesagt“ statt „Einsatz abgesagt“.
+  const art = abwesenheit(f);
+  const grund = art ? abwesenheitsGrund(art, einsatzFeldText(f['Tätigkeit'])) : '';
+  const was = art ? (grund ? `${art} (${grund})` : art) : einsatzBei(f);
+  const titel = art
+    ? { Abgesagt: `${art} abgesagt`, 'Geändert': `${art} geändert`, Neu: `${art} eingetragen` }
+    : { Abgesagt: 'Einsatz abgesagt', 'Geändert': 'Einsatz geändert', Neu: 'Neuer Einsatz' };
+  const mitZeit = wann ? `${was} ${wann}` : was;
+  if (anlass === 'Abgesagt') return { titel: titel.Abgesagt, text: `${mitZeit} wurde abgesagt.` };
+  if (anlass === 'Geändert') return { titel: titel['Geändert'], text: wann ? satz(`${was} ist jetzt ${wann}`) : `${was} wurde geändert.` };
+  return { titel: titel.Neu, text: satz(mitZeit) };
 }
 
 /**

@@ -1,5 +1,6 @@
-import { airtable, requireAuth, ownOr403, sendError, handledPreflight, TABLES, NICHT_MEHR_DA } from './_lib.js';
-import { fuerKlientSichtbar, heuteBerlin } from './_freigabe.js';
+import { airtable, requireAuth, ownOr403, sendError, reportError, handledPreflight, TABLES, NICHT_MEHR_DA } from './_lib.js';
+import { fuerKlientSichtbar, heuteBerlin, MELDUNG_OFFEN, meldungOffen } from './_freigabe.js';
+import { nachBestaetigungMelden } from './_bestaetigung.js';
 
 const URLAUB = 'tblPfBhWtAg9GEhWb'; // Patienten-Urlaub
 const TERMINANFRAGEN = 'tblabkgCUxZmRzz6h'; // Inbox für Klienten-Terminwünsche (nicht der Dienstplan)
@@ -42,9 +43,25 @@ export default async function handler(req, res) {
       if (!rec) return;
       if (nochPlanung(res, rec)) return;
       if (statusVon(rec) === 'Abgesagt') { res.status(409).json({ status: 'error', message: TERMIN_ABGESAGT }); return; }
-      await airtable(`${TABLES.BESUCHE}/${recordId}`, {
-        method: 'PATCH', body: JSON.stringify({ fields: { Status: 'Bestätigt' } }),
-      });
+      const speichern = (fields) => airtable(`${TABLES.BESUCHE}/${recordId}`, { method: 'PATCH', body: JSON.stringify({ fields }) });
+      // Terminanfrage des Büros (Haken „MA_Meldung_offen“, api/_freigabe.js - Wunsch der Geschäftsleitung
+      // 14.12.2026): Die Pflegekraft weiß von dem Einsatz noch nichts. Mit der Bestätigung des Klienten bekommt
+      // sie ihre Meldung „Neuer Einsatz“ - genau eine: Der Haken kommt im SELBEN Schreibzugriff wie der Status
+      // weg, ein weiteres „Termin ok“ meldet nichts mehr. Ohne Haken bleibt alles wie bisher.
+      if (!meldungOffen(rec.fields)) {
+        await speichern({ Status: 'Bestätigt' });
+      } else {
+        try {
+          await speichern({ Status: 'Bestätigt', [MELDUNG_OFFEN]: false });
+        } catch (e) {
+          // Feld inzwischen umbenannt/gelöscht: Die Bestätigung des Klienten zählt trotzdem (Alarm an den Betreiber).
+          if (!e || e.status !== 422) throw e;
+          reportError('api/service-submit', `Besuche: Feld ${MELDUNG_OFFEN} lässt sich nicht schreiben (fehlt oder umbenannt?) - Termin ohne den Haken bestätigt`, { status: e.status });
+          await speichern({ Status: 'Bestätigt' });
+        }
+        // Stört die Bestätigung nie: wirft nicht, wartet höchstens einige Sekunden, meldet Fehler selbst.
+        await nachBestaetigungMelden(rec);
+      }
       res.status(200).json({ status: 'success' }); return;
     }
 

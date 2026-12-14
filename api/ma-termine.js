@@ -2,6 +2,7 @@ import { fetchAll, sendError, reportError, requireMitarbeiter, esc, handledPrefl
 import { mitteilungenFuer } from './_mitteilungen.js';
 import { lohnListeFuer } from './_lohn.js';
 import { fuerMitarbeiterSichtbar, heuteBerlin } from './_freigabe.js';
+import { meldungenAbhaken } from './_bestaetigung.js';
 
 // Zeitfenster: Die Mitarbeiter-App zeigt nur heutige und künftige Einsätze sowie im
 // Zeitnachweis den aktuellen Monat und den Vormonat. Ältere Einsätze werden daher nicht
@@ -74,9 +75,14 @@ export default async function handler(req, res) {
     // Rohe Records wie zuvor mitarbeiter_termine (App sortiert selbst) - ohne die
     // Druck-Links des Büros (enthalten Schlüssel, siehe ohneDruckLinks). Künftige Einsätze erst
     // nach der Freigabe durch das Büro („Push senden“ auf „Senden“, api/_freigabe.js): Vorher
-    // sind sie Planung und erscheinen weder in der App noch als „Neu“.
+    // sind sie Planung und erscheinen weder in der App noch als „Neu“. Ebenso fehlt eine künftige
+    // Terminanfrage an den Klienten, solange er sie nicht bestätigt hat.
     const heute = heuteBerlin();
     const termine = records.filter((r) => fuerMitarbeiterSichtbar(r && r.fields, heute)).map(ohneDruckLinks);
+    // Vom Büro von Hand bestätigte Anfrage (ohne „Senden“): Mit dieser Antwort hat die Pflegekraft den Einsatz in
+    // der App - der Haken „Pflegekraft weiß noch nichts“ ist erledigt (api/_bestaetigung.js). Im Normalfall gibt es
+    // hier nichts zu tun (kein Schreibzugriff); ein Fehler dabei stört den Abruf nie.
+    await meldungenAbhaken(termine);
     if (!format2) { res.status(200).json(termine); return; }
     res.status(200).json(mitNeuigkeiten ? { termine, mitteilungen, lohn } : { termine });
   } catch (e) {
