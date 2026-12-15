@@ -736,7 +736,7 @@ export default function App() {
   });
 
   const [showAllTasks, setShowAllTasks] = useState(false);
-  const [activeModal, setActiveModal] = useState<'folder' | 'upload' | 'video' | 'ki-telefon' | 'new-appointment' | 'revoke-consent' | 'lohn-choice' | 'sign' | null>(null);
+  const [activeModal, setActiveModal] = useState<'folder' | 'upload' | 'video' | 'ki-telefon' | 'new-appointment' | 'lohn-choice' | 'sign' | null>(null);
   const [selectedLohn, setSelectedLohn] = useState<any>(null);
   const [lohnVorschau, setLohnVorschau] = useState<any>(null); // geöffnete Vorschau (PdfVorschau)
   const [signDoc, setSignDoc] = useState<any>(null);
@@ -1170,32 +1170,6 @@ export default function App() {
           setLoginError(anmeldeFehlerText(res.status, data && data.message, 'klient')); // gesperrt / Störung / falsch (src/anmeldung.ts)
       }
     } catch (e) { setLoginError("Verbindungsfehler beim Login."); } finally { setIsLoggingIn(false); }
-  };
-
-  const handleRevokeConsent = async () => {
-    setIsSending(true);
-    try {
-        const res = await fetchWithTimeout('/api/service-submit', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: token, typ: 'Widerruf_Digitale_Rechnung',
-              nachricht: 'Der Patient hat die Einwilligung für digitale Rechnungen widerrufen.' }),
-        });
-        if (!res.ok) {
-            const text = await res.text().catch(() => '');
-            throw new Error(`Server antwortete mit ${res.status}: ${text}`);
-        }
-        setSentStatus('success');
-        setTimeout(() => {
-            setActiveModal(null);
-            setSentStatus('idle');
-            alert("Einstellung gespeichert. Sie erhalten Rechnungen zukünftig per Post.");
-        }, 1500);
-    } catch (err: any) {
-        console.error('Fehler beim Widerruf:', err);
-        setSentStatus('error');
-        alert('Fehler: ' + err.message);
-    }
-    setIsSending(false);
   };
 
   // Datei-Adresse einer Lohnabrechnung: über ihre ID (der Server prüft, dass sie dem
@@ -3402,12 +3376,8 @@ export default function App() {
                 </div>
                 )}
             </div>
-
-            <div className="mt-8 text-center border-t border-gray-100 pt-6">
-                <button onClick={() => setActiveModal('revoke-consent')} className="text-red-400 text-[10px] font-bold uppercase hover:text-red-600 transition-colors">
-                    ❌ Digitale Rechnungen deaktivieren
-                </button>
-            </div>
+            {/* Der frühere rote Vermerk zum Abschalten der digitalen Rechnung (Widerruf in der App) ist seit dem
+                15.12.2026 weg – das ist mit den Klienten geklärt; wer etwas ändern will, ruft im Büro an. */}
         </div>
     );
   };
@@ -3708,33 +3678,6 @@ export default function App() {
             </div>
             );
          })()}
-
-         {activeModal === 'revoke-consent' && (
-            <div className="bg-white w-full max-w-md rounded-[3rem] p-8 shadow-2xl relative animate-in slide-in-from-bottom-10 text-left border-t-4 border-red-400">
-                <button onClick={() => setActiveModal(null)} className="absolute top-6 right-6 p-2 bg-gray-100 rounded-full"><X size={20}/></button>
-                <div className="space-y-6">
-                    <div className="flex items-center gap-3">
-                        <div className="bg-red-100 p-3 rounded-full text-red-500"><AlertTriangle size={32}/></div>
-                        <h3 className="text-xl font-black text-gray-800">Wirklich deaktivieren?</h3>
-                    </div>
-                    
-                    <div className="bg-gray-50 p-4 rounded-2xl text-sm text-gray-600 space-y-2">
-                        <p>Wenn Sie die digitale Rechnungsstellung deaktivieren:</p>
-                        <ul className="list-disc ml-4 space-y-1">
-                            <li>Erhalten Sie Rechnungen zukünftig wieder <strong>per Post</strong>.</li>
-                            <li>Dauert der Versand länger.</li>
-                            <li>Verlieren Sie den digitalen Zugriff hier in der App für neue Dokumente.</li>
-                        </ul>
-                        <p className="text-xs text-gray-400 mt-2">Bereits erhaltene Dokumente bleiben sichtbar.</p>
-                    </div>
-
-                    <button onClick={handleRevokeConsent} disabled={isSending} className="w-full bg-red-500 text-white py-5 rounded-2xl font-black uppercase shadow-lg flex justify-center items-center gap-2 hover:bg-red-600 transition-colors">
-                        {isSending ? <RefreshCw className="animate-spin" size={16}/> : 'Ja, widerrufen'}
-                    </button>
-                    <button onClick={() => setActiveModal(null)} className="w-full text-gray-400 font-bold uppercase text-xs">Abbrechen</button>
-                </div>
-            </div>
-         )}
 
          {activeModal === 'lohn-choice' && selectedLohn && (
             <div className="bg-white w-full max-w-md rounded-[3rem] p-8 shadow-2xl relative animate-in slide-in-from-bottom-10 text-left">
