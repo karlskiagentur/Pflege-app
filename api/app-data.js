@@ -5,6 +5,7 @@ import { fuerKlientSichtbar, heuteBerlin } from './_freigabe.js';
 import { hinweisFelder } from './_hinweis.js';
 import { zugangsbriefFelder } from './_zugang.js';
 import { newsSicher } from './_news.js';
+import { aufgabenFuerApp } from './_aufgaben.js';
 
 // Datensparsamkeit: Diese Felder braucht die Klienten-App nicht (keine Anzeige, keine Logik).
 // Sie bleiben in Airtable unverändert, werden aber nicht mehr an das Endgerät übertragen.
@@ -147,7 +148,8 @@ export default async function handler(req, res) {
           ...INTERNE_FELDER.besuch, ...NUR_MITARBEITER_FELDER.besuch, ...ohneLohnFelder(b && b.fields),
           ...hinweisFelder(b && b.fields),
         ]))),
-        tasks,
+        // Erledigte Aufgaben nur zwei Tage nach dem Abhaken (api/_aufgaben.js, Wunsch Karl 15.12.2026)
+        tasks: aufgabenFuerApp(tasks),
         dokumente: dokumente.map((d) => ohneFelder(d, INTERNE_FELDER.dokument)),
         ...(mitteilungen ? { mitteilungen } : {}),
         ...(news ? { news } : {}),
