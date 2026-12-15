@@ -35,8 +35,8 @@ import { einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient } from '../api/
 import { statusKarte } from './leistungsgruppe';
 // News der Klienten-App: Reiter „News“ ganz rechts und Banner auf der Startseite.
 import {
-  newsListe, startBilder, reiterBilder, bildAlt, telLink, absaetze, startAbsaetze, neueNews, bildMasse, newsGesehenSchluessel,
-  NEWS_REITER, NEWS_REITER_NAME, NEWS_ABSCHNITT, NEWS_BILD_KLASSEN, NEWS_BILD_KLASSEN_DARUNTER, type NewsEintrag, type NewsBild, type NewsAbsatz,
+  newsListe, startBilder, reiterBilder, bildAlt, bildKlassen, telLink, absaetze, startAbsaetze, neueNews, bildMasse, newsGesehenSchluessel,
+  NEWS_REITER, NEWS_REITER_NAME, NEWS_ABSCHNITT, NEWS_STEG_KLASSEN, type NewsEintrag, type NewsBild, type NewsAbsatz,
 } from './news';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
@@ -568,18 +568,26 @@ const getProposedDetails = (b: any) => {
 // --- NEWS DER KLIENTEN-APP (Wunsch Geschäftsleitung 14.12.2026) ---
 // Reiter „News“ ganz rechts und Banner auf der Startseite (Regeln: src/news.ts, Daten: api/_news.js).
 // Jedes Bild steht ganz und unverzerrt da: volle Breite der Karte, die Höhe folgt dem Bild – ein Querformat wird
-// flach, ein Hochformat entsprechend höher. Bis zu zwei Bilder je Eintrag stehen direkt untereinander. Lädt ein Bild
-// nicht, fehlt es einfach (kein Fehlerbild, kein Loch) – die Karte bleibt mit dem Rest stehen.
+// flach, ein Hochformat entsprechend höher. Bis zu zwei Bilder je Eintrag stehen untereinander, dazwischen ein
+// sichtbarer beiger Steg (NewsSteg) mit gerundeten Bildecken, damit zwei Flyer nicht wie ein einziges großes Bild
+// wirken. Lädt ein Bild nicht, fehlt es einfach (kein Fehlerbild, kein Loch, kein Steg) – die Karte bleibt mit dem
+// Rest stehen.
 type NewsBildFehler = { fehlt: Record<string, true>; melden: (url: string) => void };
 
-function NewsBildAnzeige({ bild, alt, fehler, darunter }: { bild: NewsBild; alt: string; fehler: NewsBildFehler; darunter: boolean }) {
-  return <img src={bild.url} alt={alt} {...bildMasse(bild)} decoding="async" className={darunter ? NEWS_BILD_KLASSEN_DARUNTER : NEWS_BILD_KLASSEN} onError={() => fehler.melden(bild.url)} />;
+function NewsBildAnzeige({ bild, alt, fehler, klassen }: { bild: NewsBild; alt: string; fehler: NewsBildFehler; klassen: string }) {
+  return <img src={bild.url} alt={alt} {...bildMasse(bild)} decoding="async" className={klassen} onError={() => fehler.melden(bild.url)} />;
 }
 
-// Die Bilder eines Eintrags, von oben nach unten; was nicht lädt, wird ausgelassen (das nächste rückt nach oben).
+// Der Steg zwischen zwei Bildern: rein optisch (ein <span>, weil der Banner als Ganzes ein Knopf ist).
+function NewsSteg() {
+  return <span aria-hidden="true" className={NEWS_STEG_KLASSEN} />;
+}
+
+// Die Bilder eines Eintrags, von oben nach unten, zwischen zweien der Steg; was nicht lädt, wird ausgelassen (das
+// nächste rückt nach oben – das oberste Bild hat nie einen Steg über sich, ein einzelnes Bild keine Rundung).
 function NewsBilder({ bilder, alt, fehler }: { bilder: NewsBild[]; alt: string; fehler: NewsBildFehler }) {
   const sichtbar = bilder.filter((b) => !fehler.fehlt[b.url]);
-  return <>{sichtbar.map((b, i) => <NewsBildAnzeige key={b.url} bild={b} alt={bildAlt(alt, i)} fehler={fehler} darunter={i > 0} />)}</>;
+  return <>{sichtbar.map((b, i) => <React.Fragment key={b.url}>{i > 0 && <NewsSteg />}<NewsBildAnzeige bild={b} alt={bildAlt(alt, i)} fehler={fehler} klassen={bildKlassen(i, sichtbar.length)} /></React.Fragment>)}</>;
 }
 
 // Text unter dem Bild: Absätze normal, Zeilen mit „*“ klein als Fußnote. kurz = Startseite (höchstens vier Zeilen
@@ -594,7 +602,7 @@ function NewsAbsaetze({ teile, kurz = false }: { teile: NewsAbsatz[]; kurz?: boo
   );
 }
 
-// Startseite: der neueste Eintrag als Banner (Bilder direkt untereinander, dann der Text). Ein Tipp öffnet den
+// Startseite: der neueste Eintrag als Banner (Bilder untereinander mit Steg, dann der Text). Ein Tipp öffnet den
 // Reiter „News“, in dem alles steht.
 function NewsBanner({ eintrag, fehler, oeffnen }: { eintrag: NewsEintrag; fehler: NewsBildFehler; oeffnen: () => void }) {
   return (
@@ -614,7 +622,7 @@ function NewsBanner({ eintrag, fehler, oeffnen }: { eintrag: NewsEintrag; fehler
   );
 }
 
-// Reiter „News“: ein Eintrag – Bilder in voller Breite direkt untereinander, Titel, ganzer Text, mit Telefonnummer
+// Reiter „News“: ein Eintrag – Bilder in voller Breite untereinander mit Steg, Titel, ganzer Text, mit Telefonnummer
 // der Knopf „Anrufen“.
 function NewsKarte({ eintrag, fehler }: { eintrag: NewsEintrag; fehler: NewsBildFehler }) {
   const anruf = telLink(eintrag);

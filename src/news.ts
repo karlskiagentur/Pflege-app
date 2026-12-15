@@ -5,7 +5,8 @@
 //
 // Regeln:
 //   - Den Reiter gibt es nur, solange mindestens ein Eintrag läuft. Ohne News sieht die App aus wie bisher.
-//   - Je Eintrag und Ort bis zu zwei Bilder, direkt untereinander (zwischen zweien nur ein schmaler Steg): im Reiter
+//   - Je Eintrag und Ort bis zu zwei Bilder untereinander, sichtbar getrennt durch einen beigen Steg mit gerundeten
+//     Bildecken (NEWS_STEG_KLASSEN, bildKlassen – sonst wirken zwei Flyer wie ein einziges großes Bild): im Reiter
 //     „Bild“ und „Bild 2“, auf der Startseite „Bild Startseite“ und „Bild Startseite 2“ – ohne eigene Bilder für die
 //     Startseite deren Gegenstücke aus dem Reiter (das regelt der Server; hier nur noch die Sicherung).
 //   - Die Startseite zeigt den neuesten Eintrag. Ein Tipp darauf öffnet den Reiter „News“.
@@ -40,8 +41,15 @@ export const NEWS_BILDER_JE_ORT = 2;  // so viele Bilder je Eintrag und Ort höc
 // Volle Breite, Höhe nach dem Bild: nie beschneiden (kein object-cover), nie verzerren (keine feste Höhe).
 // Der helle Grund füllt den Platz, solange das Bild lädt (langsames Netz) – kein leeres weißes Feld.
 export const NEWS_BILD_KLASSEN = 'block w-full h-auto bg-[#F9F7F4]';
-// Jedes weitere Bild steht direkt unter dem vorigen – nur ein schmaler Steg (4 Punkte) trennt die beiden.
-export const NEWS_BILD_KLASSEN_DARUNTER = `${NEWS_BILD_KLASSEN} mt-1`;
+// Zwischen zwei Bildern ein sichtbarer Steg (Wunsch Karl, 15.12.2026 – mit nur 4 Punkten Abstand wirkten zwei Flyer wie
+// ein einziges großes Bild): ein beiges Band über die ganze Kartenbreite, NEWS_STEG_HOEHE Punkte hoch; die Bildecken
+// am Steg sind gerundet wie die Karte (bildKlassen) – jedes Bild wirkt wie ein eigenes Blatt. Ein einzelnes Bild bleibt
+// wie bisher ohne Rundung (die Karte rundet oben).
+export const NEWS_STEG_HOEHE = 16;
+export const NEWS_STEG_KLASSEN = 'block h-4 bg-[#efe9e0]';
+/** Klassen des i-ten von n Bildern (0 = oberstes): allein wie bisher; am Steg die zugewandten Ecken gerundet. */
+export const bildKlassen = (i: number, n: number): string =>
+  (n < 2 ? NEWS_BILD_KLASSEN : `${NEWS_BILD_KLASSEN} ${i === 0 ? 'rounded-b-3xl' : i === n - 1 ? 'rounded-t-3xl' : 'rounded-3xl'}`);
 export const newsGesehenSchluessel = (klientId: string): string => `wl_pat_news_gesehen_${klientId}`;
 
 const istObjekt = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
