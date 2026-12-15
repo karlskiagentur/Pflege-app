@@ -3167,7 +3167,7 @@ export default function App() {
                 <h3 className="font-black text-lg uppercase tracking-widest text-[10px] text-gray-400">Aufgaben ({openTasksCount} offen)</h3>
             </div>
             <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 space-y-3">
-                {tasks.length > 0 ? tasks.slice(0,5).map((t) => (t.done ? (
+                {tasks.length > 0 ? tasks.slice(0, showAllTasks ? tasks.length : 5).map((t) => (t.done ? (
                     // erledigt: kein Knopf mehr – wieder öffnen kann nur der Pflegedienst
                     <div key={t.id} className="w-full flex items-center gap-3 text-left" aria-label={`${t.text} – erledigt`}>
                         <CheckCircle2 size={24} className="text-[#dccfbc] shrink-0" />

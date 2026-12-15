@@ -130,3 +130,9 @@ test('Einbau in der App: erledigte Aufgaben sind keine Knöpfe mehr, offene werd
   assert.ok(fn.includes("alert('Diese Aufgabe gibt es nicht mehr. Die Ansicht wird aktualisiert.');"));
   assert.equal((app.match(/\/api\/update-task/g) || []).length, 1);
 });
+
+test('Einbau in der App: „weitere anzeigen“ zeigt wirklich alle Aufgaben (vorher blieb es bei fünf)', () => {
+  assert.ok(app.includes('tasks.slice(0, showAllTasks ? tasks.length : 5).map((t) =>'));
+  assert.equal(/tasks\.slice\(0,\s*5\)/.test(app), false);
+  assert.ok(app.includes('onClick={() => setShowAllTasks(!showAllTasks)}'));
+});
