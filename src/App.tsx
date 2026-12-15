@@ -5,7 +5,7 @@ import {
   ChevronRight, Send, Euro, FileCheck, Plane, Play, Plus,
   CheckCircle2, Circle, ChevronDown, ChevronUp, Check, PlusCircle, AlertCircle, History, Bell, AlertTriangle, ExternalLink, Clock,
   Flag, UserX, CalendarX, MoreHorizontal, Download, Eye, PenLine, RotateCcw, MapPin, Navigation,
-  CalendarOff, Thermometer, Info, Pin
+  CalendarOff, Thermometer, Info, Pin, Megaphone
 } from 'lucide-react';
 
 import { subscribeToPush, isPushSubscribed, subscribeMitarbeiter, VAPID_APP_SERVER_KEY, pushVomKontoLoesen, pushAboUebernehmen } from './push';
@@ -33,6 +33,11 @@ import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero } from '
 import { einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient } from '../api/_hinweis';
 // Status-Karte der Klienten-Startseite: Leistungsgruppe des Klienten (Spalte hieß bisher „Pflegegrad“).
 import { statusKarte } from './leistungsgruppe';
+// News der Klienten-App: Reiter „News“ ganz rechts und Banner auf der Startseite.
+import {
+  newsListe, startBilder, reiterBilder, bildAlt, telLink, absaetze, startAbsaetze, neueNews, bildMasse, newsGesehenSchluessel,
+  NEWS_REITER, NEWS_REITER_NAME, NEWS_ABSCHNITT, NEWS_BILD_KLASSEN, NEWS_BILD_KLASSEN_DARUNTER, type NewsEintrag, type NewsBild, type NewsAbsatz,
+} from './news';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
 const START_ZIEL: PushZiel | null = typeof window !== 'undefined' ? zielAusAdresse(window.location.search) : null;
@@ -560,6 +565,77 @@ const getProposedDetails = (b: any) => {
     return null;
 };
 
+// --- NEWS DER KLIENTEN-APP (Wunsch Geschäftsleitung 14.12.2026) ---
+// Reiter „News“ ganz rechts und Banner auf der Startseite (Regeln: src/news.ts, Daten: api/_news.js).
+// Jedes Bild steht ganz und unverzerrt da: volle Breite der Karte, die Höhe folgt dem Bild – ein Querformat wird
+// flach, ein Hochformat entsprechend höher. Bis zu zwei Bilder je Eintrag stehen direkt untereinander. Lädt ein Bild
+// nicht, fehlt es einfach (kein Fehlerbild, kein Loch) – die Karte bleibt mit dem Rest stehen.
+type NewsBildFehler = { fehlt: Record<string, true>; melden: (url: string) => void };
+
+function NewsBildAnzeige({ bild, alt, fehler, darunter }: { bild: NewsBild; alt: string; fehler: NewsBildFehler; darunter: boolean }) {
+  return <img src={bild.url} alt={alt} {...bildMasse(bild)} decoding="async" className={darunter ? NEWS_BILD_KLASSEN_DARUNTER : NEWS_BILD_KLASSEN} onError={() => fehler.melden(bild.url)} />;
+}
+
+// Die Bilder eines Eintrags, von oben nach unten; was nicht lädt, wird ausgelassen (das nächste rückt nach oben).
+function NewsBilder({ bilder, alt, fehler }: { bilder: NewsBild[]; alt: string; fehler: NewsBildFehler }) {
+  const sichtbar = bilder.filter((b) => !fehler.fehlt[b.url]);
+  return <>{sichtbar.map((b, i) => <NewsBildAnzeige key={b.url} bild={b} alt={bildAlt(alt, i)} fehler={fehler} darunter={i > 0} />)}</>;
+}
+
+// Text unter dem Bild: Absätze normal, Zeilen mit „*“ klein als Fußnote. kurz = Startseite (höchstens vier Zeilen
+// je Absatz – der ganze Text steht im Reiter).
+function NewsAbsaetze({ teile, kurz = false }: { teile: NewsAbsatz[]; kurz?: boolean }) {
+  return (
+    <>
+      {teile.map((a, i) => (a.fussnote
+        ? <span key={i} className="block text-xs text-gray-400 mt-2 leading-snug [overflow-wrap:anywhere]">{a.text}</span>
+        : <span key={i} className={`${kurz ? 'line-clamp-4' : 'block'} text-base text-gray-700 ${i === 0 ? 'mt-1' : 'mt-3'} leading-relaxed whitespace-pre-line [overflow-wrap:anywhere]`}>{a.text}</span>))}
+    </>
+  );
+}
+
+// Startseite: der neueste Eintrag als Banner (Bilder direkt untereinander, dann der Text). Ein Tipp öffnet den
+// Reiter „News“, in dem alles steht.
+function NewsBanner({ eintrag, fehler, oeffnen }: { eintrag: NewsEintrag; fehler: NewsBildFehler; oeffnen: () => void }) {
+  return (
+    <section className="space-y-4">
+      <div className="flex justify-between items-center border-l-4 border-[#dccfbc] pl-4">
+        <h3 className="font-black text-lg uppercase tracking-widest text-[10px] text-gray-400">{NEWS_ABSCHNITT}</h3>
+      </div>
+      <button type="button" onClick={oeffnen} aria-label={`${eintrag.titel || NEWS_ABSCHNITT} – im Reiter ${NEWS_REITER_NAME} ansehen`} className="block w-full text-left bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden active:opacity-80 transition-opacity">
+        <NewsBilder bilder={startBilder(eintrag)} alt="" fehler={fehler} />
+        <span className="block px-5 pt-4 pb-5">
+          {eintrag.titel && <span className="block font-black text-lg leading-tight text-[#3A3A3A] [overflow-wrap:anywhere]">{eintrag.titel}</span>}
+          <NewsAbsaetze teile={startAbsaetze(eintrag.text)} kurz />
+          <span className="mt-3 flex items-center justify-end gap-1 text-[10px] font-black uppercase tracking-widest text-[#b5a48b]">Mehr unter {NEWS_REITER_NAME} <ChevronRight size={12} strokeWidth={3} /></span>
+        </span>
+      </button>
+    </section>
+  );
+}
+
+// Reiter „News“: ein Eintrag – Bilder in voller Breite direkt untereinander, Titel, ganzer Text, mit Telefonnummer
+// der Knopf „Anrufen“.
+function NewsKarte({ eintrag, fehler }: { eintrag: NewsEintrag; fehler: NewsBildFehler }) {
+  const anruf = telLink(eintrag);
+  return (
+    <article className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
+      <NewsBilder bilder={reiterBilder(eintrag)} alt={eintrag.titel} fehler={fehler} />
+      {(eintrag.titel || eintrag.text || anruf) && (
+        <div className="px-5 pt-4 pb-5">
+          {eintrag.titel && <h3 className="font-black text-lg leading-tight text-[#3A3A3A] [overflow-wrap:anywhere]">{eintrag.titel}</h3>}
+          <NewsAbsaetze teile={absaetze(eintrag.text)} />
+          {anruf && (
+            <a href={anruf} className="w-full mt-4 bg-[#b5a48b] text-white py-4 rounded-2xl font-black uppercase text-sm tracking-wide shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2">
+              <Phone size={18} strokeWidth={3} /> Anrufen
+            </a>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
 export default function App() {
   const [patientId, setPatientId] = useState<string | null>(localStorage.getItem('active_patient_id'));
   const [token, setToken] = useState<string | null>(localStorage.getItem('active_token'));
@@ -628,6 +704,15 @@ export default function App() {
   const [patFruehereZeigen, setPatFruehereZeigen] = useState(false);
   const patMitteilungenStandRef = useRef<number>(0);
   const patMitteilungenErzwingenRef = useRef(false);
+  // News (Reiter „News“ + Banner der Startseite): Liste vom Server, „angesehen“-Stand auf dem Gerät (nur Schlüssel),
+  // Bilder, die nicht geladen werden konnten.
+  const [patNews, setPatNews] = useState<NewsEintrag[]>([]);
+  const [newsGesehen, setNewsGesehen] = useState<string[] | null>(() => {
+    const id = localStorage.getItem('active_patient_id');
+    const g = id ? ladeJson<any>(newsGesehenSchluessel(id), null) : null;
+    return Array.isArray(g) ? g : null;
+  });
+  const [newsBildFehlt, setNewsBildFehlt] = useState<Record<string, true>>({});
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   
@@ -850,6 +935,12 @@ export default function App() {
                     if (patientId) speichereJson(patGesehenSchluessel(patientId), basis);
                     return basis;
                 });
+            }
+            // News (kommen mit den Mitteilungen; nur wenn mitgeliefert - sonst Stand behalten).
+            // Frische Liste = frische Bild-Adressen: Bilder, die vorhin nicht luden (Funkloch), bekommen einen neuen Versuch.
+            if (Array.isArray(json.data.news)) {
+                setPatNews(newsListe(json.data.news));
+                setNewsBildFehlt((p) => (Object.keys(p).length ? {} : p));
             }
 
             const bData = json.data.besuche || [];
@@ -1696,7 +1787,42 @@ export default function App() {
     setPatGesehen(Array.isArray(g) ? g : null);
     setPatMitteilungen([]);
     patMitteilungenStandRef.current = 0;
+    const n = patientId ? ladeJson<any>(newsGesehenSchluessel(patientId), null) : null;
+    setNewsGesehen(Array.isArray(n) ? n : null);
+    setPatNews([]);
+    setNewsBildFehlt({});
   }, [patientId]);
+  // Reiter „News“ geöffnet: alle Einträge gelten als angesehen (der rote Punkt am Reiter verschwindet).
+  useEffect(() => {
+    if (activeTab !== NEWS_REITER || patNews.length === 0) return;
+    const neu = neueNews(patNews, newsGesehen);
+    if (neu.length === 0) return;
+    const stand = gesehenErgaenzen(newsGesehen, neu);
+    setNewsGesehen(stand);
+    if (patientId) speichereJson(newsGesehenSchluessel(patientId), stand);
+  }, [activeTab, patNews, newsGesehen, patientId]);
+  // Kein laufender Eintrag mehr: Der Reiter verschwindet – wer ihn gerade offen hat, landet auf der Startseite.
+  useEffect(() => {
+    if (activeTab === NEWS_REITER && patNews.length === 0) setActiveTab('dashboard');
+  }, [activeTab, patNews]);
+  // Reiter „News“ öffnet immer von oben – ob über den Banner der Startseite oder über die Fußleiste.
+  useEffect(() => {
+    if (activeTab === NEWS_REITER) window.scrollTo(0, 0);
+  }, [activeTab]);
+  // Tipp auf den Banner der Startseite: Reiter „News“ öffnen; Daten auffrischen wie bei jedem Reiterwechsel.
+  const newsOeffnen = () => {
+    setActiveTab(NEWS_REITER);
+    if (Date.now() - lastFetchTimeRef.current > 45000) fetchData(true);
+  };
+  // Ein News-Bild lädt nicht (Funkloch, oder die Bild-Adresse von Airtable ist nach rund 2 Stunden abgelaufen): Die
+  // Karte bleibt ohne Bild stehen. Mit den nächsten frischen Daten – nach mehr als 10 Minuten bei jedem Reiterwechsel
+  // und jeder Rückkehr in die App – kommt eine neue Adresse und das Bild bekommt einen neuen Versuch. Hier wird
+  // bewusst nichts nachgeladen und nichts gemeldet: Ein Funkloch auf vielen Geräten würde sonst Abfragen und
+  // Alarm-Mails auslösen.
+  const newsBildFehler: NewsBildFehler = {
+    fehlt: newsBildFehlt,
+    melden: (url) => setNewsBildFehlt((p) => (p[url] ? p : { ...p, [url]: true })),
+  };
   useEffect(() => {
     if (!mitarbeiterId) return;
     let timer: number | undefined;
@@ -3052,6 +3178,11 @@ export default function App() {
             </div>
         </section>
 
+        {/* NEWS: neuester Eintrag als Banner - Tipp öffnet den Reiter „News“ (nur wenn ein Eintrag läuft) */}
+        {patNews.length > 0 && (
+            <NewsBanner eintrag={patNews[0]} fehler={newsBildFehler} oeffnen={newsOeffnen} />
+        )}
+
         <section className="space-y-6">
             <h3 className="font-black text-lg border-l-4 border-[#dccfbc] pl-4 uppercase tracking-widest text-[10px] text-gray-400">Stammdaten</h3>
             <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-4 text-sm">
@@ -3108,6 +3239,18 @@ export default function App() {
                 )}
             </div>
         )}
+    </div>
+  );
+
+  // Reiter „News“: alle laufenden Einträge, der neueste zuerst.
+  const renderNews = () => (
+    <div className="space-y-6 animate-in fade-in pb-12">
+        <div className="text-center mb-6">
+            <div className="w-16 h-16 bg-[#F9F7F4] rounded-full flex items-center justify-center mx-auto mb-4"><Megaphone size={32} className="text-[#b5a48b]" /></div>
+            <h2 className="text-3xl font-black">{NEWS_REITER_NAME}</h2>
+            <p className="text-xs text-gray-400 mt-2 px-6">Aktuelles und Angebote für Sie.</p>
+        </div>
+        {patNews.map((n) => <NewsKarte key={n.id} eintrag={n} fehler={newsBildFehler} />)}
     </div>
   );
 
@@ -3336,10 +3479,13 @@ export default function App() {
         {activeTab === 'planer' && renderPlaner()}
         {activeTab === 'hochladen' && renderHochladen()}
         {activeTab === 'urlaub' && renderUrlaub()}
+        {activeTab === NEWS_REITER && renderNews()}
         </>)}
       </main>
       
-      <nav className="fixed bottom-0 left-0 right-0 bg-white/95 border-t flex justify-around p-5 pb-11 z-50 rounded-t-[3rem] shadow-2xl">{[ { id: 'dashboard', icon: LayoutDashboard, label: 'Home' }, { id: 'planer', icon: CalendarDays, label: 'Planer' }, { id: 'hochladen', icon: Upload, label: 'Upload' }, { id: 'urlaub', icon: Plane, label: 'Urlaub' } ].map((t) => (
+      <nav className="fixed bottom-0 left-0 right-0 bg-white/95 border-t flex justify-around p-5 pb-11 z-50 rounded-t-[3rem] shadow-2xl">{[ { id: 'dashboard', icon: LayoutDashboard, label: 'Home' }, { id: 'planer', icon: CalendarDays, label: 'Planer' }, { id: 'hochladen', icon: Upload, label: 'Upload' }, { id: 'urlaub', icon: Plane, label: 'Urlaub' },
+        // Reiter „News“ ganz rechts - nur solange ein Eintrag läuft (sonst bleibt die Fußleiste wie bisher).
+        ...(patNews.length > 0 ? [{ id: NEWS_REITER, icon: Megaphone, label: NEWS_REITER_NAME }] : []) ].map((t) => (
         <button 
             key={t.id} 
             onClick={() => { setActiveTab(t.id); if (Date.now() - lastFetchTimeRef.current > 45000) fetchData(true); }}
@@ -3353,6 +3499,9 @@ export default function App() {
                     <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-in zoom-in" />
                 )}
                 {t.id === 'dashboard' && patNeueMitteilungen.length > 0 && (
+                    <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-in zoom-in" />
+                )}
+                {t.id === NEWS_REITER && neueNews(patNews, newsGesehen).length > 0 && (
                     <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-in zoom-in" />
                 )}
             </div>

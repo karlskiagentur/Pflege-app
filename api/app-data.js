@@ -4,6 +4,7 @@ import { ohneLohnFelder } from './_abrechnung.js';
 import { fuerKlientSichtbar, heuteBerlin } from './_freigabe.js';
 import { hinweisFelder } from './_hinweis.js';
 import { zugangsbriefFelder } from './_zugang.js';
+import { newsSicher } from './_news.js';
 
 // Datensparsamkeit: Diese Felder braucht die Klienten-App nicht (keine Anzeige, keine Logik).
 // Sie bleiben in Airtable unverändert, werden aber nicht mehr an das Endgerät übertragen.
@@ -109,7 +110,10 @@ export default async function handler(req, res) {
     // Tipp auf einen Push, Rückkehr nach >10 Min.) - spart Abfragen bei jedem Nachladen.
     // Ein Fehler dort darf die übrigen Daten nie verhindern (Alarm, Feld bleibt weg).
     const mitMitteilungen = String((req.query && req.query.mitteilungen) || '') === '1';
-    const [besuche, tasks, dokumente, kontakte, mitteilungen] = await Promise.all([
+    // News (Reiter „News“ und Banner der Startseite, api/_news.js) kommen bei denselben Gelegenheiten mit – gelesen
+    // NACH den Mitteilungen, nicht gleichzeitig: So laufen nie mehr Airtable-Abfragen auf einmal als bisher
+    // (Grenze 5 je Sekunde). Auch hier gilt: Ein Fehler verhindert die übrigen Daten nie (newsSicher wirft nicht).
+    const [besuche, tasks, dokumente, kontakte, [mitteilungen, news]] = await Promise.all([
       fetchAll(TABLES.BESUCHE, byPatient),
       fetchAll(TABLES.AUFGABEN, byPatient),
       fetchAll(TABLES.DOKUMENTE, byPatient),
@@ -119,8 +123,8 @@ export default async function handler(req, res) {
         ? mitteilungenFuer('patient', patient.id).catch((e) => {
           reportError('api/app-data', `Mitteilungen nicht geladen: ${(e && e.message) || e}`, { status: e && e.status });
           return null;
-        })
-        : Promise.resolve(null),
+        }).then(async (m) => [m, await newsSicher()])
+        : Promise.resolve([null, null]),
     ]);
     // Vor der Antwort abschließen: Serverless-Funktionen werden nach der Antwort eingefroren.
     await aktivitaet;
@@ -146,6 +150,7 @@ export default async function handler(req, res) {
         tasks,
         dokumente: dokumente.map((d) => ohneFelder(d, INTERNE_FELDER.dokument)),
         ...(mitteilungen ? { mitteilungen } : {}),
+        ...(news ? { news } : {}),
       },
     });
   } catch (e) {
