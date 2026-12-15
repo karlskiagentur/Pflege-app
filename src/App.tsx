@@ -1338,10 +1338,13 @@ export default function App() {
     setIsSigning(false);
   };
 
-  const toggleTask = async (id: string, currentStatus: boolean) => {
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: !currentStatus } : t));
+  // Aufgabe abhaken – nur in diese Richtung: Zurück auf „Offen“ kann nur der Pflegedienst (Airtable); die
+  // Schnittstelle lehnt alles andere ab (api/update-task.js). Erledigte Aufgaben sind in der Liste keine Knöpfe mehr.
+  const taskErledigen = async (id: string) => {
+    if (tasks.some(t => t.id === id && t.done)) return;
+    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: true } : t));
     try {
-      const res = await fetchWithTimeout('/api/update-task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id, done: !currentStatus, token: token }) });
+      const res = await fetchWithTimeout('/api/update-task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id, done: true, token: token }) });
       if (res.status === 404) { // inzwischen vom Büro gelöscht
         setTasks(prev => prev.filter(t => t.id !== id));
         alert('Diese Aufgabe gibt es nicht mehr. Die Ansicht wird aktualisiert.');
@@ -1354,7 +1357,7 @@ export default function App() {
       }
     } catch (err: any) {
       console.error('Fehler beim Aktualisieren der Aufgabe:', err);
-      setTasks(prev => prev.map(t => t.id === id ? { ...t, done: currentStatus } : t));
+      setTasks(prev => prev.map(t => t.id === id ? { ...t, done: false } : t));
       alert('Fehler beim Speichern der Aufgabe: ' + err.message);
     }
   };
@@ -3164,12 +3167,18 @@ export default function App() {
                 <h3 className="font-black text-lg uppercase tracking-widest text-[10px] text-gray-400">Aufgaben ({openTasksCount} offen)</h3>
             </div>
             <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 space-y-3">
-                {tasks.length > 0 ? tasks.slice(0,5).map((t) => (
-                    <button key={t.id} onClick={() => toggleTask(t.id, t.done)} className="w-full flex items-center gap-3 text-left active:opacity-70 transition-opacity group">
-                        {t.done ? <CheckCircle2 size={24} className="text-[#dccfbc] shrink-0" /> : <Circle size={24} className="text-gray-200 shrink-0 group-hover:text-[#b5a48b]" />}
-                        <span className={`text-sm ${t.done ? 'text-gray-300 line-through' : 'font-bold text-gray-700'}`}>{t.text}</span>
+                {tasks.length > 0 ? tasks.slice(0,5).map((t) => (t.done ? (
+                    // erledigt: kein Knopf mehr – wieder öffnen kann nur der Pflegedienst
+                    <div key={t.id} className="w-full flex items-center gap-3 text-left" aria-label={`${t.text} – erledigt`}>
+                        <CheckCircle2 size={24} className="text-[#dccfbc] shrink-0" />
+                        <span className="text-sm text-gray-300 line-through">{t.text}</span>
+                    </div>
+                ) : (
+                    <button key={t.id} type="button" onClick={() => taskErledigen(t.id)} className="w-full flex items-center gap-3 text-left active:opacity-70 transition-opacity group">
+                        <Circle size={24} className="text-gray-200 shrink-0 group-hover:text-[#b5a48b]" />
+                        <span className="text-sm font-bold text-gray-700">{t.text}</span>
                     </button>
-                )) : <p className="text-center text-gray-300 py-4 italic text-xs">Keine Aufgaben aktuell.</p>}
+                ))) : <p className="text-center text-gray-300 py-4 italic text-xs">Keine Aufgaben aktuell.</p>}
                 {tasks.length > 5 && (
                     <button onClick={() => setShowAllTasks(!showAllTasks)} className="w-full text-center text-[10px] font-black uppercase text-[#b5a48b] pt-2 border-t mt-2 flex items-center justify-center gap-1">
                         {showAllTasks ? <><ChevronUp size={12}/> Weniger anzeigen</> : <><ChevronDown size={12}/> {tasks.length-5} weitere anzeigen</>}
