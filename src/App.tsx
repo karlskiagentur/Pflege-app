@@ -35,8 +35,8 @@ import { einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient } from '../api/
 import { statusKarte } from './leistungsgruppe';
 // News der Klienten-App: Reiter „News“ ganz rechts und Banner auf der Startseite.
 import {
-  newsListe, startBilder, reiterBilder, bildAlt, telLink, absaetze, startAbsaetze, neueNews, bildMasse, newsGesehenSchluessel,
-  NEWS_REITER, NEWS_REITER_NAME, NEWS_ABSCHNITT, NEWS_BILD_KLASSEN, NEWS_BILD_KLASSEN_DARUNTER, type NewsEintrag, type NewsBild, type NewsAbsatz,
+  newsListe, startBilder, reiterBilder, bildAlt, bildKlassen, telLink, absaetze, startAbsaetze, neueNews, bildMasse, newsGesehenSchluessel,
+  NEWS_REITER, NEWS_REITER_NAME, NEWS_ABSCHNITT, NEWS_STEG_KLASSEN, type NewsEintrag, type NewsBild, type NewsAbsatz,
 } from './news';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
@@ -568,18 +568,26 @@ const getProposedDetails = (b: any) => {
 // --- NEWS DER KLIENTEN-APP (Wunsch Geschäftsleitung 14.12.2026) ---
 // Reiter „News“ ganz rechts und Banner auf der Startseite (Regeln: src/news.ts, Daten: api/_news.js).
 // Jedes Bild steht ganz und unverzerrt da: volle Breite der Karte, die Höhe folgt dem Bild – ein Querformat wird
-// flach, ein Hochformat entsprechend höher. Bis zu zwei Bilder je Eintrag stehen direkt untereinander. Lädt ein Bild
-// nicht, fehlt es einfach (kein Fehlerbild, kein Loch) – die Karte bleibt mit dem Rest stehen.
+// flach, ein Hochformat entsprechend höher. Bis zu zwei Bilder je Eintrag stehen untereinander, dazwischen ein
+// sichtbarer beiger Steg (NewsSteg) mit gerundeten Bildecken, damit zwei Flyer nicht wie ein einziges großes Bild
+// wirken. Lädt ein Bild nicht, fehlt es einfach (kein Fehlerbild, kein Loch, kein Steg) – die Karte bleibt mit dem
+// Rest stehen.
 type NewsBildFehler = { fehlt: Record<string, true>; melden: (url: string) => void };
 
-function NewsBildAnzeige({ bild, alt, fehler, darunter }: { bild: NewsBild; alt: string; fehler: NewsBildFehler; darunter: boolean }) {
-  return <img src={bild.url} alt={alt} {...bildMasse(bild)} decoding="async" className={darunter ? NEWS_BILD_KLASSEN_DARUNTER : NEWS_BILD_KLASSEN} onError={() => fehler.melden(bild.url)} />;
+function NewsBildAnzeige({ bild, alt, fehler, klassen }: { bild: NewsBild; alt: string; fehler: NewsBildFehler; klassen: string }) {
+  return <img src={bild.url} alt={alt} {...bildMasse(bild)} decoding="async" className={klassen} onError={() => fehler.melden(bild.url)} />;
 }
 
-// Die Bilder eines Eintrags, von oben nach unten; was nicht lädt, wird ausgelassen (das nächste rückt nach oben).
+// Der Steg zwischen zwei Bildern: rein optisch (ein <span>, weil der Banner als Ganzes ein Knopf ist).
+function NewsSteg() {
+  return <span aria-hidden="true" className={NEWS_STEG_KLASSEN} />;
+}
+
+// Die Bilder eines Eintrags, von oben nach unten, zwischen zweien der Steg; was nicht lädt, wird ausgelassen (das
+// nächste rückt nach oben – das oberste Bild hat nie einen Steg über sich, ein einzelnes Bild keine Rundung).
 function NewsBilder({ bilder, alt, fehler }: { bilder: NewsBild[]; alt: string; fehler: NewsBildFehler }) {
   const sichtbar = bilder.filter((b) => !fehler.fehlt[b.url]);
-  return <>{sichtbar.map((b, i) => <NewsBildAnzeige key={b.url} bild={b} alt={bildAlt(alt, i)} fehler={fehler} darunter={i > 0} />)}</>;
+  return <>{sichtbar.map((b, i) => <React.Fragment key={b.url}>{i > 0 && <NewsSteg />}<NewsBildAnzeige bild={b} alt={bildAlt(alt, i)} fehler={fehler} klassen={bildKlassen(i, sichtbar.length)} /></React.Fragment>)}</>;
 }
 
 // Text unter dem Bild: Absätze normal, Zeilen mit „*“ klein als Fußnote. kurz = Startseite (höchstens vier Zeilen
@@ -594,7 +602,7 @@ function NewsAbsaetze({ teile, kurz = false }: { teile: NewsAbsatz[]; kurz?: boo
   );
 }
 
-// Startseite: der neueste Eintrag als Banner (Bilder direkt untereinander, dann der Text). Ein Tipp öffnet den
+// Startseite: der neueste Eintrag als Banner (Bilder untereinander mit Steg, dann der Text). Ein Tipp öffnet den
 // Reiter „News“, in dem alles steht.
 function NewsBanner({ eintrag, fehler, oeffnen }: { eintrag: NewsEintrag; fehler: NewsBildFehler; oeffnen: () => void }) {
   return (
@@ -614,7 +622,7 @@ function NewsBanner({ eintrag, fehler, oeffnen }: { eintrag: NewsEintrag; fehler
   );
 }
 
-// Reiter „News“: ein Eintrag – Bilder in voller Breite direkt untereinander, Titel, ganzer Text, mit Telefonnummer
+// Reiter „News“: ein Eintrag – Bilder in voller Breite untereinander mit Steg, Titel, ganzer Text, mit Telefonnummer
 // der Knopf „Anrufen“.
 function NewsKarte({ eintrag, fehler }: { eintrag: NewsEintrag; fehler: NewsBildFehler }) {
   const anruf = telLink(eintrag);
@@ -736,7 +744,7 @@ export default function App() {
   });
 
   const [showAllTasks, setShowAllTasks] = useState(false);
-  const [activeModal, setActiveModal] = useState<'folder' | 'upload' | 'video' | 'ki-telefon' | 'new-appointment' | 'revoke-consent' | 'lohn-choice' | 'sign' | null>(null);
+  const [activeModal, setActiveModal] = useState<'folder' | 'upload' | 'video' | 'ki-telefon' | 'new-appointment' | 'lohn-choice' | 'sign' | null>(null);
   const [selectedLohn, setSelectedLohn] = useState<any>(null);
   const [lohnVorschau, setLohnVorschau] = useState<any>(null); // geöffnete Vorschau (PdfVorschau)
   const [signDoc, setSignDoc] = useState<any>(null);
@@ -1172,32 +1180,6 @@ export default function App() {
     } catch (e) { setLoginError("Verbindungsfehler beim Login."); } finally { setIsLoggingIn(false); }
   };
 
-  const handleRevokeConsent = async () => {
-    setIsSending(true);
-    try {
-        const res = await fetchWithTimeout('/api/service-submit', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: token, typ: 'Widerruf_Digitale_Rechnung',
-              nachricht: 'Der Patient hat die Einwilligung für digitale Rechnungen widerrufen.' }),
-        });
-        if (!res.ok) {
-            const text = await res.text().catch(() => '');
-            throw new Error(`Server antwortete mit ${res.status}: ${text}`);
-        }
-        setSentStatus('success');
-        setTimeout(() => {
-            setActiveModal(null);
-            setSentStatus('idle');
-            alert("Einstellung gespeichert. Sie erhalten Rechnungen zukünftig per Post.");
-        }, 1500);
-    } catch (err: any) {
-        console.error('Fehler beim Widerruf:', err);
-        setSentStatus('error');
-        alert('Fehler: ' + err.message);
-    }
-    setIsSending(false);
-  };
-
   // Datei-Adresse einer Lohnabrechnung: über ihre ID (der Server prüft, dass sie dem
   // eingeloggten Mitarbeiter gehört und noch verfügbar ist) - die Airtable-URL bleibt intern.
   const lohnDateiUrl = (lohn: any, ansicht: boolean): string => {
@@ -1338,10 +1320,13 @@ export default function App() {
     setIsSigning(false);
   };
 
-  const toggleTask = async (id: string, currentStatus: boolean) => {
-    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: !currentStatus } : t));
+  // Aufgabe abhaken – nur in diese Richtung: Zurück auf „Offen“ kann nur der Pflegedienst (Airtable); die
+  // Schnittstelle lehnt alles andere ab (api/update-task.js). Erledigte Aufgaben sind in der Liste keine Knöpfe mehr.
+  const taskErledigen = async (id: string) => {
+    if (tasks.some(t => t.id === id && t.done)) return;
+    setTasks(prev => prev.map(t => t.id === id ? { ...t, done: true } : t));
     try {
-      const res = await fetchWithTimeout('/api/update-task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id, done: !currentStatus, token: token }) });
+      const res = await fetchWithTimeout('/api/update-task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id, done: true, token: token }) });
       if (res.status === 404) { // inzwischen vom Büro gelöscht
         setTasks(prev => prev.filter(t => t.id !== id));
         alert('Diese Aufgabe gibt es nicht mehr. Die Ansicht wird aktualisiert.');
@@ -1354,7 +1339,7 @@ export default function App() {
       }
     } catch (err: any) {
       console.error('Fehler beim Aktualisieren der Aufgabe:', err);
-      setTasks(prev => prev.map(t => t.id === id ? { ...t, done: currentStatus } : t));
+      setTasks(prev => prev.map(t => t.id === id ? { ...t, done: false } : t));
       alert('Fehler beim Speichern der Aufgabe: ' + err.message);
     }
   };
@@ -3164,12 +3149,18 @@ export default function App() {
                 <h3 className="font-black text-lg uppercase tracking-widest text-[10px] text-gray-400">Aufgaben ({openTasksCount} offen)</h3>
             </div>
             <div className="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 space-y-3">
-                {tasks.length > 0 ? tasks.slice(0,5).map((t) => (
-                    <button key={t.id} onClick={() => toggleTask(t.id, t.done)} className="w-full flex items-center gap-3 text-left active:opacity-70 transition-opacity group">
-                        {t.done ? <CheckCircle2 size={24} className="text-[#dccfbc] shrink-0" /> : <Circle size={24} className="text-gray-200 shrink-0 group-hover:text-[#b5a48b]" />}
-                        <span className={`text-sm ${t.done ? 'text-gray-300 line-through' : 'font-bold text-gray-700'}`}>{t.text}</span>
+                {tasks.length > 0 ? tasks.slice(0, showAllTasks ? tasks.length : 5).map((t) => (t.done ? (
+                    // erledigt: kein Knopf mehr – wieder öffnen kann nur der Pflegedienst
+                    <div key={t.id} className="w-full flex items-center gap-3 text-left" aria-label={`${t.text} – erledigt`}>
+                        <CheckCircle2 size={24} className="text-[#dccfbc] shrink-0" />
+                        <span className="text-sm text-gray-300 line-through">{t.text}</span>
+                    </div>
+                ) : (
+                    <button key={t.id} type="button" onClick={() => taskErledigen(t.id)} className="w-full flex items-center gap-3 text-left active:opacity-70 transition-opacity group">
+                        <Circle size={24} className="text-gray-200 shrink-0 group-hover:text-[#b5a48b]" />
+                        <span className="text-sm font-bold text-gray-700">{t.text}</span>
                     </button>
-                )) : <p className="text-center text-gray-300 py-4 italic text-xs">Keine Aufgaben aktuell.</p>}
+                ))) : <p className="text-center text-gray-300 py-4 italic text-xs">Keine Aufgaben aktuell.</p>}
                 {tasks.length > 5 && (
                     <button onClick={() => setShowAllTasks(!showAllTasks)} className="w-full text-center text-[10px] font-black uppercase text-[#b5a48b] pt-2 border-t mt-2 flex items-center justify-center gap-1">
                         {showAllTasks ? <><ChevronUp size={12}/> Weniger anzeigen</> : <><ChevronDown size={12}/> {tasks.length-5} weitere anzeigen</>}
@@ -3393,12 +3384,8 @@ export default function App() {
                 </div>
                 )}
             </div>
-
-            <div className="mt-8 text-center border-t border-gray-100 pt-6">
-                <button onClick={() => setActiveModal('revoke-consent')} className="text-red-400 text-[10px] font-bold uppercase hover:text-red-600 transition-colors">
-                    ❌ Digitale Rechnungen deaktivieren
-                </button>
-            </div>
+            {/* Der frühere rote Vermerk zum Abschalten der digitalen Rechnung (Widerruf in der App) ist seit dem
+                15.12.2026 weg – das ist mit den Klienten geklärt; wer etwas ändern will, ruft im Büro an. */}
         </div>
     );
   };
@@ -3699,33 +3686,6 @@ export default function App() {
             </div>
             );
          })()}
-
-         {activeModal === 'revoke-consent' && (
-            <div className="bg-white w-full max-w-md rounded-[3rem] p-8 shadow-2xl relative animate-in slide-in-from-bottom-10 text-left border-t-4 border-red-400">
-                <button onClick={() => setActiveModal(null)} className="absolute top-6 right-6 p-2 bg-gray-100 rounded-full"><X size={20}/></button>
-                <div className="space-y-6">
-                    <div className="flex items-center gap-3">
-                        <div className="bg-red-100 p-3 rounded-full text-red-500"><AlertTriangle size={32}/></div>
-                        <h3 className="text-xl font-black text-gray-800">Wirklich deaktivieren?</h3>
-                    </div>
-                    
-                    <div className="bg-gray-50 p-4 rounded-2xl text-sm text-gray-600 space-y-2">
-                        <p>Wenn Sie die digitale Rechnungsstellung deaktivieren:</p>
-                        <ul className="list-disc ml-4 space-y-1">
-                            <li>Erhalten Sie Rechnungen zukünftig wieder <strong>per Post</strong>.</li>
-                            <li>Dauert der Versand länger.</li>
-                            <li>Verlieren Sie den digitalen Zugriff hier in der App für neue Dokumente.</li>
-                        </ul>
-                        <p className="text-xs text-gray-400 mt-2">Bereits erhaltene Dokumente bleiben sichtbar.</p>
-                    </div>
-
-                    <button onClick={handleRevokeConsent} disabled={isSending} className="w-full bg-red-500 text-white py-5 rounded-2xl font-black uppercase shadow-lg flex justify-center items-center gap-2 hover:bg-red-600 transition-colors">
-                        {isSending ? <RefreshCw className="animate-spin" size={16}/> : 'Ja, widerrufen'}
-                    </button>
-                    <button onClick={() => setActiveModal(null)} className="w-full text-gray-400 font-bold uppercase text-xs">Abbrechen</button>
-                </div>
-            </div>
-         )}
 
          {activeModal === 'lohn-choice' && selectedLohn && (
             <div className="bg-white w-full max-w-md rounded-[3rem] p-8 shadow-2xl relative animate-in slide-in-from-bottom-10 text-left">

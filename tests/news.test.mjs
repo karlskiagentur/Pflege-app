@@ -800,16 +800,28 @@ test('App: roter Punkt – neu ist jeder Eintrag, dessen Schlüssel auf dem Ger�
   assert.equal(N.newsGesehenSchluessel('recPatNews0000001'), 'wl_pat_news_gesehen_recPatNews0000001');
 });
 
-test('App: Bilder nie beschnitten, nie verzerrt – volle Breite, Höhe nach dem Bild; das zweite direkt unter dem ersten', () => {
-  // volle Breite, Höhe nach dem Bild; dazu nur ein heller Grund, solange das Bild lädt
+test('App: Bilder nie beschnitten, nie verzerrt – volle Breite, Höhe nach dem Bild; zwischen zweien ein sichtbarer Steg', () => {
+  // volle Breite, Höhe nach dem Bild; dazu nur ein heller Grund, solange das Bild lädt – kein Rand, keine andere Breite
   assert.equal(N.NEWS_BILD_KLASSEN, 'block w-full h-auto bg-[#F9F7F4]');
-  // jedes weitere Bild: dieselben Klassen plus ein schmaler Steg nach oben (4 Punkte) – kein Rand, keine andere Breite
-  assert.equal(N.NEWS_BILD_KLASSEN_DARUNTER, 'block w-full h-auto bg-[#F9F7F4] mt-1');
-  for (const klasse of [...N.NEWS_BILD_KLASSEN.split(' '), ...N.NEWS_BILD_KLASSEN_DARUNTER.split(' ')]) {
-    assert.equal(/^(object-|aspect-|max-h-|min-h-|max-w-|h-(?!auto$)|w-(?!full$)|p[xylrtb]?-|m[xlrb]-|rounded|border)/.test(klasse), false, klasse);
+  for (const klasse of N.NEWS_BILD_KLASSEN.split(' ')) {
+    assert.equal(/^(object-|aspect-|max-h-|min-h-|max-w-|h-(?!auto$)|w-(?!full$)|p[xylrtb]?-|m[xylrtb]?-|rounded|border)/.test(klasse), false, klasse);
   }
   const klassen = N.NEWS_BILD_KLASSEN.split(' ');
   assert.ok(klassen.includes('w-full') && klassen.includes('h-auto'));
+  // ein einzelnes Bild: genau diese Klassen (wie bisher, die Karte rundet oben)
+  assert.equal(N.bildKlassen(0, 1), N.NEWS_BILD_KLASSEN);
+  assert.equal(N.bildKlassen(0, 0), N.NEWS_BILD_KLASSEN);
+  // zwei Bilder (Wunsch Karl, 15.12.2026): sichtbar getrennt – beiger Steg über die ganze Breite, 16 Punkte hoch, die
+  // zugewandten Ecken der Bilder gerundet wie die Karte (3xl = 24 Punkte); kein Rand, kein Abstand, keine andere Breite
+  assert.equal(N.NEWS_STEG_HOEHE, 16);
+  assert.equal(N.NEWS_STEG_KLASSEN, 'block h-4 bg-[#efe9e0]');
+  assert.equal(N.bildKlassen(0, 2), `${N.NEWS_BILD_KLASSEN} rounded-b-3xl`, 'oberes Bild: unten gerundet');
+  assert.equal(N.bildKlassen(1, 2), `${N.NEWS_BILD_KLASSEN} rounded-t-3xl`, 'unteres Bild: oben gerundet');
+  assert.equal(N.bildKlassen(1, 3), `${N.NEWS_BILD_KLASSEN} rounded-3xl`, 'ein mittleres Bild (falls je erlaubt): beide Seiten');
+  for (const klasse of [N.bildKlassen(0, 2), N.bildKlassen(1, 2)].flatMap((k) => k.split(' '))) {
+    assert.equal(/^(object-|aspect-|max-h-|min-h-|max-w-|h-(?!auto$)|w-(?!full$)|p[xylrtb]?-|m[xylrtb]?-|border)/.test(klasse), false, klasse);
+  }
+  for (const klasse of N.NEWS_STEG_KLASSEN.split(' ')) assert.equal(/^(m[xylrtb]?-|p[xylrtb]?-|w-|rounded|border)/.test(klasse), false, klasse);
   assert.deepEqual(N.bildMasse({ id: 'a', url: 'https://b.example.invalid/x', breite: 911, hoehe: 512 }), { width: 911, height: 512 });
   assert.deepEqual(N.bildMasse({ id: 'a', url: 'https://b.example.invalid/x', breite: 0, hoehe: 0 }), {});
   assert.deepEqual(N.bildMasse({ id: 'a', url: 'https://b.example.invalid/x', breite: 911, hoehe: 0 }), {});
@@ -819,16 +831,24 @@ test('App: Bilder nie beschnitten, nie verzerrt – volle Breite, Höhe nach dem
 });
 
 // =================================================================== App: Einbau (src/App.tsx)
-test('Einbau: jedes News-Bild läuft über einen Baustein – ohne Zuschnitt, ohne feste Höhe; bis zu zwei direkt untereinander', () => {
-  const baustein = app.slice(app.indexOf('function NewsBildAnzeige('), app.indexOf('function NewsAbsaetze('));
-  assert.match(baustein, /<img src=\{bild\.url\} alt=\{alt\} \{\.\.\.bildMasse\(bild\)\} decoding="async" className=\{darunter \? NEWS_BILD_KLASSEN_DARUNTER : NEWS_BILD_KLASSEN\} onError=\{\(\) => fehler\.melden\(bild\.url\)\} \/>/);
-  // die Liste: Bilder, die nicht luden, entfallen (das nächste rückt nach oben – ohne Steg); das oberste ohne Steg
+test('Einbau: jedes News-Bild läuft über einen Baustein – ohne Zuschnitt, ohne feste Höhe; bis zu zwei untereinander mit Steg', () => {
+  const baustein = app.slice(app.indexOf('function NewsBildAnzeige('), app.indexOf('function NewsSteg('));
+  assert.match(baustein, /<img src=\{bild\.url\} alt=\{alt\} \{\.\.\.bildMasse\(bild\)\} decoding="async" className=\{klassen\} onError=\{\(\) => fehler\.melden\(bild\.url\)\} \/>/);
+  // der Steg: rein optisch, ein <span> (der Banner ist als Ganzes ein Knopf – darin sind keine <div>/<hr> erlaubt)
+  const steg = app.slice(app.indexOf('function NewsSteg('), app.indexOf('function NewsBilder('));
+  assert.match(steg, /return <span aria-hidden="true" className=\{NEWS_STEG_KLASSEN\} \/>;/);
+  // die Liste: Bilder, die nicht luden, entfallen (das nächste rückt nach oben); vor jedem weiteren Bild der Steg, die
+  // Klassen nach Lage unter den sichtbaren Bildern (ein einzelnes bleibt ohne Rundung)
   const liste = app.slice(app.indexOf('function NewsBilder('), app.indexOf('function NewsAbsaetze('));
   assert.match(liste, /const sichtbar = bilder\.filter\(\(b\) => !fehler\.fehlt\[b\.url\]\);/);
-  assert.match(liste, /sichtbar\.map\(\(b, i\) => <NewsBildAnzeige key=\{b\.url\} bild=\{b\} alt=\{bildAlt\(alt, i\)\} fehler=\{fehler\} darunter=\{i > 0\} \/>\)/);
+  assert.match(liste, /sichtbar\.map\(\(b, i\) => <React\.Fragment key=\{b\.url\}>\{i > 0 && <NewsSteg \/>\}<NewsBildAnzeige bild=\{b\} alt=\{bildAlt\(alt, i\)\} fehler=\{fehler\} klassen=\{bildKlassen\(i, sichtbar\.length\)\} \/><\/React\.Fragment>\)/);
   const news = app.slice(app.indexOf('// --- NEWS DER KLIENTEN-APP'), app.indexOf('export default function App() {'));
   assert.equal((news.match(/<img\b/g) || []).length, 1, 'kein zweites <img> an den Bausteinen vorbei');
   assert.equal((news.match(/<NewsBildAnzeige /g) || []).length, 1, 'einzelne Bilder nur über die Liste');
+  assert.equal((news.match(/<NewsSteg \/>/g) || []).length, 1, 'der Steg nur über die Liste');
+  assert.equal((news.match(/NEWS_STEG_KLASSEN/g) || []).length, 1);
+  assert.equal(app.includes('NEWS_BILD_KLASSEN_DARUNTER'), false, 'der alte 4-Punkte-Steg ist weg');
+  assert.equal(app.includes('NEWS_BILD_KLASSEN'), false, 'die Klassen kommen nur noch über bildKlassen');
   assert.equal(/object-(cover|contain|fill|none|scale-down)|aspect-\[|aspect-(video|square)|style=\{\{[^}]*(height|objectFit)/.test(news), false);
   assert.equal(/background(Image)?:/.test(news), false, 'kein Hintergrundbild (würde beschnitten)');
   // die übrige App zeigt News-Bilder nur über diese Bausteine: Banner mit den Startseiten-Bildern, Karte mit denen des Reiters

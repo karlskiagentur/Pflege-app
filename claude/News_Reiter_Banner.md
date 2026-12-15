@@ -3,15 +3,16 @@
 Wunsch der Geschäftsleitung vom 14.12.2026: ein Bild als Info-Banner auf der Startseite (Zusatzleistungen, Aktuelles)
 und ein eigener Reiter ganz rechts, in dem z. B. ein Flyer in voller Breite steht – mit einem Knopf darunter. Ein
 Tipp auf den Banner der Startseite öffnet den Reiter. Kein Bild darf abgeschnitten oder verzerrt werden. Ergänzung vom
-selben Tag: je Eintrag ein zweites Bild, das direkt unter dem ersten steht – auf der Startseite wie im Reiter.
+selben Tag: je Eintrag ein zweites Bild, das unter dem ersten steht – auf der Startseite wie im Reiter. Seit dem
+15.12.2026 trennt ein sichtbarer Steg die beiden Bilder (vorher nur 4 Punkte Abstand – zwei Flyer wirkten wie ein Bild).
 
 ## Was die Klienten sehen
 
 | Ort | Inhalt |
 |---|---|
 | Fußleiste | Fünfter Reiter **„News"** ganz rechts – nur solange mindestens ein Eintrag läuft. Roter Punkt, bis der Reiter geöffnet wurde. Ohne laufenden Eintrag sieht die App aus wie bisher (vier Reiter). |
-| Startseite | Abschnitt **„Aktuelles & Angebote"** unter den Aufgaben, über den Stammdaten: der neueste Eintrag mit seinen Bildern (bis zu zwei, direkt untereinander), Titel, erstem Absatz und Fußnoten. Ein Tipp öffnet den Reiter „News". |
-| Reiter „News" | Alle laufenden Einträge, der neueste zuerst (höchstens 10): die Bilder in voller Breite direkt untereinander (bis zu zwei), Titel, ganzer Text, mit Telefonnummer der Knopf **„Anrufen"**. Der Reiter öffnet immer von oben. |
+| Startseite | Abschnitt **„Aktuelles & Angebote"** unter den Aufgaben, über den Stammdaten: der neueste Eintrag mit seinen Bildern (bis zu zwei, untereinander mit Steg), Titel, erstem Absatz und Fußnoten. Ein Tipp öffnet den Reiter „News". |
+| Reiter „News" | Alle laufenden Einträge, der neueste zuerst (höchstens 10): die Bilder in voller Breite untereinander mit Steg (bis zu zwei), Titel, ganzer Text, mit Telefonnummer der Knopf **„Anrufen"**. Der Reiter öffnet immer von oben. |
 
 Die Mitarbeiter-App kennt keine News. Es gibt keinen Push, keine Automation und keinen Schreibzugriff.
 
@@ -22,9 +23,9 @@ Die Mitarbeiter-App kennt keine News. Es gibt keinen Push, keine Automation und 
 | Titel | Überschrift unter den Bildern (darf leer bleiben). |
 | Status | **Entwurf** (unsichtbar) · **Anzeigen** (läuft) · **Beendet** (unsichtbar, bleibt als Nachweis stehen). Die drei Bezeichnungen nicht umbenennen. |
 | Bild | Erstes Bild für den Reiter, z. B. der Flyer. JPG oder PNG (kein PDF). |
-| Bild 2 | Optional: zweites Bild für den Reiter, direkt unter dem ersten. |
+| Bild 2 | Optional: zweites Bild für den Reiter, unter dem ersten (mit Steg). |
 | Bild Startseite | Optional: eigenes erstes Bild für die Startseite, am besten im Querformat. |
-| Bild Startseite 2 | Optional: zweites Bild für die Startseite, direkt unter dem ersten. |
+| Bild Startseite 2 | Optional: zweites Bild für die Startseite, unter dem ersten (mit Steg). |
 | Text | Optional. Eine Leerzeile trennt Absätze; eine Zeile, die mit `*` beginnt, wird klein als Fußnote gesetzt. |
 | Telefon | Optional. Mit einer gültigen Nummer erscheint im Reiter der Knopf „Anrufen". |
 | Anzeigen bis | Optional: letzter Tag. Danach verschwindet der Eintrag von selbst. |
@@ -45,8 +46,11 @@ Eine Änderung steht spätestens nach einer Minute in der App – beim nächsten
 
 - Die App zeigt jedes Bild in voller Breite der Karte; die Höhe folgt dem Bild (`NEWS_BILD_KLASSEN` in
   `src/news.ts`: `w-full h-auto`, kein `object-cover`, keine feste Höhe). Ein Querformat wird flach, ein Hochformat
-  entsprechend höher – auch auf der Startseite. Zwei Bilder stehen direkt untereinander, getrennt nur durch einen
-  schmalen Steg von 4 Punkten (`NEWS_BILD_KLASSEN_DARUNTER`).
+  entsprechend höher – auch auf der Startseite. Zwischen zwei Bildern liegt ein sichtbarer Steg: ein beiges Band über
+  die ganze Kartenbreite (16 Punkte, `NEWS_STEG_KLASSEN`), die zugewandten Bildecken gerundet wie die Karte
+  (`bildKlassen`) – jedes Bild wirkt wie ein eigenes Blatt. Ein einzelnes Bild bleibt ohne Steg und ohne Rundung;
+  lädt eines von zwei Bildern nicht, steht das andere allein. Die Rundung nimmt nur die äußersten Ecken, wie die
+  Karte oben – kein Inhalt wird abgeschnitten.
 - Der Server (`bilderAus`/`ortBilder` in `api/_news.js`) schickt je Bild das Original oder eine von Airtable
   verkleinerte Fassung. Eine Vorschau zählt nur, wenn ihre Maße zum Original passen (gleiches Seitenverhältnis, auch
   um 90° gedreht wie bei Handyfotos) – sonst bleibt es beim Original: lieber mehr Daten als ein möglicherweise
