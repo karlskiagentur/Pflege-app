@@ -136,3 +136,93 @@ test('Einbau in der App: „weitere anzeigen“ zeigt wirklich alle Aufgaben (vo
   assert.equal(/tasks\.slice\(0,\s*5\)/.test(app), false);
   assert.ok(app.includes('onClick={() => setShowAllTasks(!showAllTasks)}'));
 });
+
+// =================================================================== zwei Tage nach dem Abhaken: weg aus der App
+// (Wunsch Karl, 15.12.2026). Maßgeblich: Airtable-Feld „Status_geaendert_am“ (Zuletzt geändert, nur Spalte Status).
+import appData from '../api/app-data.js';
+import { aufgabeSichtbar, aufgabenFuerApp, statusGeaendertMs, STATUS_GEAENDERT_AM, ERLEDIGT_SICHTBAR_MS } from '../api/_aufgaben.js';
+
+const JETZT = Date.parse('2026-12-17T10:00:00.000Z');
+const vor = (ms) => new Date(JETZT - ms).toISOString();
+const H = 60 * 60 * 1000;
+
+test('Regel: erledigte Aufgaben bleiben 48 Stunden nach der Statusänderung sichtbar, dann nicht mehr; offene immer', () => {
+  assert.equal(STATUS_GEAENDERT_AM, 'Status_geaendert_am');
+  assert.equal(ERLEDIGT_SICHTBAR_MS, 2 * 24 * H);
+  const erledigt = (seit, status = 'Erledigt') => ({ Aufgabentext: 'Leistungsnachweis unterschreiben', Status: status, [STATUS_GEAENDERT_AM]: seit });
+  assert.equal(aufgabeSichtbar(erledigt(vor(0)), JETZT), true, 'gerade abgehakt');
+  assert.equal(aufgabeSichtbar(erledigt(vor(47 * H + 59 * 60 * 1000)), JETZT), true, 'kurz vor der Grenze');
+  assert.equal(aufgabeSichtbar(erledigt(vor(48 * H - 1)), JETZT), true, 'eine Millisekunde vor der Grenze');
+  assert.equal(aufgabeSichtbar(erledigt(vor(48 * H)), JETZT), false, 'genau 48 Stunden: weg');
+  assert.equal(aufgabeSichtbar(erledigt(vor(3 * 24 * H)), JETZT), false, 'drei Tage');
+  assert.equal(aufgabeSichtbar(erledigt(vor(60 * 24 * H)), JETZT), false, 'zwei Monate');
+  // Status als Auswahl-Objekt (Interface/typecast) zählt genauso
+  assert.equal(aufgabeSichtbar(erledigt(vor(3 * 24 * H), { id: 'selVwpFPoYEioGqs4', name: 'Erledigt' }), JETZT), false);
+  // offen: immer sichtbar, egal wie alt die Statusänderung ist (auch wenn das Büro eine alte Aufgabe wieder öffnet)
+  for (const status of ['Offen', { name: 'Offen' }, '', undefined, null]) {
+    assert.equal(aufgabeSichtbar({ Aufgabentext: 'x', Status: status, [STATUS_GEAENDERT_AM]: vor(90 * 24 * H) }, JETZT), true, JSON.stringify(status));
+  }
+  // erledigt ohne lesbaren Zeitpunkt: sichtbar (lieber eine zu viel als eine zu früh verschwunden)
+  for (const seit of [undefined, null, '', 'gestern', 42, {}, []]) {
+    assert.equal(aufgabeSichtbar(erledigt(seit), JETZT), true, JSON.stringify(seit));
+    assert.equal(statusGeaendertMs({ [STATUS_GEAENDERT_AM]: seit }), null, JSON.stringify(seit));
+  }
+  assert.equal(statusGeaendertMs({ [STATUS_GEAENDERT_AM]: '2026-12-15T16:50:51.000Z' }), Date.parse('2026-12-15T16:50:51.000Z'));
+  // kaputte Datensätze werfen nie
+  for (const f of [null, undefined, 'x', 7, []]) assert.equal(aufgabeSichtbar(f, JETZT), true);
+  // Liste: Reihenfolge bleibt, nur die alten erledigten fallen weg
+  const liste = [
+    { id: 'a', fields: erledigt(vor(5 * 24 * H)) },
+    { id: 'b', fields: erledigt(vor(1 * H), 'Offen') },
+    { id: 'c', fields: erledigt(vor(10 * H)) },
+    null,
+    { id: 'd', fields: erledigt(vor(49 * H)) },
+    { id: 'e', fields: { Status: 'Erledigt' } },
+  ];
+  assert.deepEqual(aufgabenFuerApp(liste, JETZT).map((r) => r && r.id), ['b', 'c', null, 'e']);
+  assert.deepEqual(aufgabenFuerApp('kaputt', JETZT), []);
+});
+
+test('/api/app-data: alte erledigte Aufgaben gehen nicht mehr an das Gerät – offene und frisch abgehakte schon', async () => {
+  const uhr = Date.now;
+  Date.now = () => JETZT;
+  try {
+    const PATIENTEN_ANDERE = 'tbl5uUUSgC9p10BHQ';
+    const BESUCHE = 'tblXJOSz4LaJCG10M'; const DOKUMENTE = 'tblKoScXr5PeI8HKl'; const KONTAKTE = 'tbl0rLFTYlqNwDigk';
+    const frisch = { id: PAT.id, fields: { ...PAT.fields, Zuletzt_aktiv: new Date(JETZT).toISOString() } };
+    const aufgaben = [
+      { id: 'recAufgabeAlt0001', createdTime: '2026-10-27T07:26:48.000Z', fields: { Aufgabentext: 'Versichertenkarte vorzeigen', Status: 'Erledigt', PatientID_live: [PAT.id], [STATUS_GEAENDERT_AM]: vor(5 * 24 * H) } },
+      { id: 'recAufgabeOffen02', createdTime: '2026-12-10T08:00:00.000Z', fields: { Aufgabentext: 'Leistungsnachweis unterschreiben', Status: 'Offen', PatientID_live: [PAT.id], [STATUS_GEAENDERT_AM]: vor(7 * 24 * H) } },
+      { id: 'recAufgabeNeu0003', createdTime: '2026-12-16T08:00:00.000Z', fields: { Aufgabentext: 'Rechnung begleichen', Status: { name: 'Erledigt' }, PatientID_live: [PAT.id], [STATUS_GEAENDERT_AM]: vor(20 * H) } },
+      { id: 'recAufgabeOhne004', createdTime: '2026-09-01T08:00:00.000Z', fields: { Aufgabentext: 'Alt ohne Zeitpunkt', Status: 'Erledigt', PatientID_live: [PAT.id] } },
+    ];
+    airtableAttrappe(async (a) => {
+      if (a.tabelle === PATIENTEN_ANDERE && a.methode === 'GET') return antwort(200, { records: a.formel.includes(TOKEN) ? [frisch] : [] });
+      if (a.methode !== 'GET') return antwort(500, { error: 'UNERWARTETER_SCHREIBZUGRIFF' });
+      if (a.tabelle === AUFGABEN) return antwort(200, { records: aufgaben });
+      if ([BESUCHE, DOKUMENTE, KONTAKTE].includes(a.tabelle)) return antwort(200, { records: [] });
+      return antwort(404, { error: 'NOT_FOUND' });
+    });
+    const res = antwortObjekt();
+    await appData(anfrage({ token: TOKEN }), res);
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    const ids = res.body.data.tasks.map((t) => t.id);
+    assert.deepEqual(ids, ['recAufgabeOffen02', 'recAufgabeNeu0003', 'recAufgabeOhne004']);
+    assert.ok(res.body.data.tasks.every((t) => t.fields && t.fields.Aufgabentext), 'Aufgaben kommen unverändert an (Text, Status)');
+  } finally { Date.now = uhr; }
+});
+
+test('Einbau in der App: ein Tipp genügt – die abgehakte Zeile ist sofort kein Knopf mehr (kein zweites Drücken möglich)', () => {
+  const von = app.indexOf('const taskErledigen = async (id: string) => {');
+  const fn = app.slice(von, app.indexOf('const handleTerminConfirm', von));
+  // Reihenfolge: erst die Sperre (schon erledigt -> nichts), dann sofort der Haken in der Anzeige, dann erst der Aufruf
+  const sperre = fn.indexOf("if (tasks.some(t => t.id === id && t.done)) return;");
+  const haken = fn.indexOf("setTasks(prev => prev.map(t => t.id === id ? { ...t, done: true } : t));");
+  const aufruf = fn.indexOf("fetchWithTimeout('/api/update-task'");
+  assert.ok(sperre > -1 && haken > sperre && aufruf > haken, `Sperre ${sperre}, Haken ${haken}, Aufruf ${aufruf}`);
+  // die erledigte Zeile hat weder onClick noch ist sie ein button
+  const start = app.indexOf('Aufgaben ({openTasksCount} offen)');
+  const liste = app.slice(start, app.indexOf('Keine Aufgaben aktuell.', start));
+  const erledigtZeile = liste.slice(liste.indexOf('t.done ? ('), liste.indexOf(') : ('));
+  assert.equal(/<button|onClick|onPointer|onTouch/.test(erledigtZeile), false, erledigtZeile);
+});
