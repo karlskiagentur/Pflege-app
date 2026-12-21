@@ -135,3 +135,9 @@ und Einbau in der App.
 Infovideo: Auswahl von Video und Standbild, Format und Größe, Schlüssel, Meldungen und ihre Drosselung, Entwürfe in
 der Vercel-Preview, Regeln der Startseite (Banner/Hinweis), Einbau des Videos (lädt erst beim Antippen, zweiter Versuch
 mit frischer Adresse, Meldung einmal je Gerät). `tests/sw.test.mjs`: Videos und Teilabrufe laufen nie über den Worker.
+
+**Die Tests laufen auch im Build bei Vercel** (`npm run build` → `npm test`), und dort ist `VERCEL_ENV` gesetzt – in
+einer Preview auf `preview`. Am 21.12.2026 hing ein Test der News an diesem Wert; die beiden Preview-Builds von PR #41
+scheiterten (605 von 606), die Vorschau zum Prüfen des Videos gab es deshalb nie. Seitdem entfernen die Test-Hilfen
+(`tests/_hilfen.mjs`) `VERCEL_ENV` vor jedem Test, und `tests/umgebung.test.mjs` hält das fest. Gegenprobe vor jeder
+Auslieferung: `VERCEL_ENV=preview npm run build`.

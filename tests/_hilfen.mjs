@@ -4,6 +4,13 @@ import zlib from 'node:zlib';
 
 delete process.env.RESEND_API_KEY; // Alarm-Mails in Tests nie verschicken
 
+// Der Build bei Vercel führt diese Tests aus (npm run build -> npm test) und setzt dabei VERCEL_ENV – in einer
+// Preview auf „preview“. Dort liefert der Server auch die Entwürfe der News (api/_news.js, istVorschau). Kein Test
+// darf davon abhängen, wo er läuft: Jede Testdatei startet deshalb ohne VERCEL_ENV; wer das Verhalten in der Preview
+// prüft, setzt den Wert selbst und stellt ihn danach zurück. Am 21.12.2026 scheiterten genau daran die beiden
+// Preview-Builds von PR #41 (605 von 606 Tests) – die Vorschau, auf der das Infovideo geprüft werden sollte, gab es nie.
+delete process.env.VERCEL_ENV;
+
 // Alle Textstücke eines von pdf-lib erzeugten PDFs in Zeichenreihenfolge (Text steht als <HEX> Tj
 // in Flate-Streams, kodiert in Windows-1252; Nodes TextDecoder bildet 0x80-0x9F nicht ab ->
 // eigene Tabelle). Genutzt von den Tests für Stundenzettel und Dienstplan.
