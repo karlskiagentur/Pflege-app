@@ -4,6 +4,8 @@
 // das Querformat-Bild, ein Tipp darauf öffnet den Reiter; kein Bild wird abgeschnitten oder verzerrt. Ergänzung vom
 // selben Tag: ein zweites Bild direkt unter dem ersten – auf der Startseite wie im Reiter (Spalten „Bild 2“ und
 // „Bild Startseite 2“).
+// Ergänzung vom 21.12.2026 (Karl): Kurzvideos – das Video steht im Reiter „News“ und lädt erst beim Antippen; auf der
+// Startseite nur ein kleiner Hinweis „Neues Infovideo“. Die Datei liegt als MP4 in der Spalte „Video“.
 // Geprüft wird: die Regeln auf dem Server (api/_news.js), der Einbau in /api/app-data, die Regeln der App
 // (src/news.ts, mit dem TypeScript-Compiler übersetzt) und der Einbau in App.tsx. Airtable ist eine Attrappe;
 // alle Daten frei erfunden. Aufruf: npm test
@@ -16,12 +18,15 @@ import appData from '../api/app-data.js';
 import {
   NEWS_TABELLE, NEWS_FELD, NEWS_STATUS_AN, NEWS_HOECHSTENS, NEWS_ABFRAGE_HOECHSTENS, NEWS_BILDER_JE_ORT, BILD_BREITE_REITER, BILD_BREITE_START, NEWS_ALARM_ABSTAND_MS, NEWS_MERKEN_MS,
   bildAus, bilderAus, ortBilder, telefonNummer, newsFuerApp, newsAbfrage, newsLaden, newsSicher, newsMerkerZuruecksetzen,
+  NEWS_STATUS_ENTWURF, NEWS_ENTWURF_VORSATZ, VIDEO_HOECHSTENS_BYTES, VIDEO_GRUND, videoAus, istVorschau,
 } from '../api/_news.js';
+import meldeFehler, { GEDROSSELT_MS, meldungErlaubt, meldungMerkerZuruecksetzen } from '../api/report-error.js';
 
 const lies = (pfad) => readFileSync(new URL(`../${pfad}`, import.meta.url), 'utf8');
 const js = ts.transpileModule(lies('src/news.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const N = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 const app = lies('src/App.tsx');
+const sw = lies('public/sw.js');
 
 const F = NEWS_FELD;
 const HEUTE = '2026-12-14';
@@ -75,11 +80,12 @@ async function mitAlarmZaehler(fn) {
 }
 
 // =================================================================== Server: Tabelle, Spalten, Abfrage
-test('News: Tabelle und Spalten stehen als IDs im Code – neun verschiedene Spalten, je Ort zwei Bildspalten', () => {
+test('News: Tabelle und Spalten stehen als IDs im Code – zehn verschiedene Spalten, je Ort zwei Bildspalten, eine für das Video', () => {
   assert.equal(NEWS_TABELLE, 'tblWPPQTY8DJzieB9');
-  assert.deepEqual(Object.keys(F), ['titel', 'status', 'bild', 'bild2', 'bildStart', 'bildStart2', 'text', 'telefon', 'bis']);
+  assert.deepEqual(Object.keys(F), ['titel', 'status', 'bild', 'bild2', 'bildStart', 'bildStart2', 'text', 'telefon', 'bis', 'video']);
   for (const id of Object.values(F)) assert.match(id, /^fld[A-Za-z0-9]{14}$/);
-  assert.equal(new Set(Object.values(F)).size, 9);
+  assert.equal(new Set(Object.values(F)).size, 10);
+  assert.equal(F.video, 'fldrztYuKWII5oLPb');
   assert.equal(F.status, 'fld6U1WLNCYE84cAV');
   assert.equal(F.bild, 'fld9XECdBCfgCiYaO');
   assert.equal(F.bild2, 'fldiyZIFxBFevNeQU');
@@ -162,7 +168,8 @@ test('News: an die App gehen nur Anzeige-Daten – keine Dateinamen, keine weite
     [F.bild2]: [zweites()], [F.bildStart]: [quer()], [F.bis]: '2026-12-31', fldInternNotiz0001: 'nur fürs Büro', Notiz: 'auch intern',
   });
   const [n] = newsFuerApp([r], HEUTE);
-  assert.deepEqual(Object.keys(n), ['id', 'key', 'titel', 'text', 'telefon', 'bilder', 'bilderStart']);
+  assert.deepEqual(Object.keys(n), ['id', 'key', 'titel', 'text', 'telefon', 'bilder', 'bilderStart', 'video']);
+  assert.equal(n.video, null, 'ohne Datei in der Spalte „Video“');
   assert.equal(n.id, 'recNewsForm000001');
   assert.equal(n.titel, 'Muster- angebot im Advent');
   assert.equal(n.text, 'Zeile eins\nZeile zwei\n\n* Fußnote');
@@ -272,7 +279,13 @@ test('News: unerwartete Antworten von Airtable lösen nie einen Fehler aus', () 
   }
   const schraeg = { id: 'recNewsSchraeg001', fields: { [F.status]: ['Anzeigen'], [F.titel]: 2026, [F.text]: { name: 'Text als Objekt' }, [F.bild]: 'kein Anhang', [F.bild2]: { url: 'https://b.example.invalid/x.png' }, [F.bildStart]: [null, 7, 'x', {}], [F.bildStart2]: 0, [F.telefon]: 712345, [F.bis]: 20261231 } };
   const [n] = newsFuerApp([schraeg], HEUTE);
-  assert.deepEqual(n, { id: 'recNewsSchraeg001', key: 'recNewsSchraeg001||', titel: '2026', text: 'Text als Objekt', telefon: '712345', bilder: [], bilderStart: [] });
+  assert.deepEqual(n, { id: 'recNewsSchraeg001', key: 'recNewsSchraeg001||', titel: '2026', text: 'Text als Objekt', telefon: '712345', bilder: [], bilderStart: [], video: null });
+  // auch die Spalte „Video“ darf alles enthalten
+  for (const video of [undefined, null, '', 0, 'x', {}, [null], [7, 'x', {}], [{ type: 'video/mp4' }], [{ type: 'video/mp4', url: 'kein-link' }], [{ type: 'video/mp4', url: 'javascript:alert(1)' }]]) {
+    const [m] = newsFuerApp([{ id: 'recNewsSchraeg002', fields: { [F.status]: 'Anzeigen', [F.titel]: 'x', [F.video]: video } }], HEUTE);
+    assert.equal(m.video, null, JSON.stringify(video));
+    assert.equal(m.key, 'recNewsSchraeg002||');
+  }
 });
 
 // =================================================================== Server: Bilder
@@ -622,6 +635,7 @@ test('app-data: News kommen nur mit ?mitteilungen=1 – sonst keine Abfrage und 
       { id: 'attZweitesBild001', url: 'https://bilder.example.invalid/attZweitesBild001/original', breite: 1600, hoehe: 900 },
     ],
     bilderStart: [{ id: 'attBannerQuer0001', url: 'https://bilder.example.invalid/attBannerQuer0001/large', breite: 1281, hoehe: 720 }],
+    video: null,
   }]);
   assert.equal(res.body.data.mitteilungen.length, 1);
   // zweiter Abruf innerhalb einer Minute (dieselbe Funktionsinstanz): News aus der Merkliste – kein weiterer Aufruf
@@ -703,7 +717,7 @@ const BILD_Z = { id: 'attZweitesBild001', url: 'https://bilder.example.invalid/z
 const BILD_Q = { id: 'attBannerQuer0001', url: 'https://bilder.example.invalid/q', breite: 911, hoehe: 512 };
 const E = (felder = {}) => ({
   id: 'recNewsApp0000001', key: 'recNewsApp0000001|attFlyerHoch00001,attZweitesBild001|attBannerQuer0001', titel: 'Musterangebot', text: 'Ein erfundener Beispieltext.', telefon: '07000123456',
-  bilder: [BILD_F, BILD_Z], bilderStart: [BILD_Q], ...felder,
+  bilder: [BILD_F, BILD_Z], bilderStart: [BILD_Q], video: null, ...felder,
 });
 
 test('App: Antwort des Servers wird zur sicheren Liste – nie ein Absturz bei unerwarteten Daten', () => {
@@ -716,7 +730,7 @@ test('App: Antwort des Servers wird zur sicheren Liste – nie ein Absturz bei u
   assert.deepEqual(N.newsListe([E(), E({ titel: 'Kopie' })]).map((n) => n.titel), ['Musterangebot']);
   // unbrauchbare Teile entfallen, der Eintrag bleibt
   const [n] = N.newsListe([{ id: 'recTeil0000000001', titel: 7, text: 'Nur Text\r\nzweite Zeile', telefon: '0700 123 (Büro)', bilder: [{ url: 'javascript:alert(1)' }], bilderStart: 'kein Objekt', key: '' }]);
-  assert.deepEqual(n, { id: 'recTeil0000000001', key: 'recTeil0000000001', titel: '', text: 'Nur Text\nzweite Zeile', telefon: '', bilder: [], bilderStart: [] });
+  assert.deepEqual(n, { id: 'recTeil0000000001', key: 'recTeil0000000001', titel: '', text: 'Nur Text\nzweite Zeile', telefon: '', bilder: [], bilderStart: [], video: null });
   // Bilderliste: Unbrauchbares entfällt, doppelte Adressen entfallen, höchstens zwei
   assert.equal(N.NEWS_BILDER_JE_ORT, 2);
   assert.deepEqual(N.newsBilder([BILD_F, BILD_Z]), [BILD_F, BILD_Z]);
@@ -841,7 +855,9 @@ test('Einbau: jedes News-Bild läuft über einen Baustein – ohne Zuschnitt, oh
   // Klassen nach Lage unter den sichtbaren Bildern (ein einzelnes bleibt ohne Rundung)
   const liste = app.slice(app.indexOf('function NewsBilder('), app.indexOf('function NewsAbsaetze('));
   assert.match(liste, /const sichtbar = bilder\.filter\(\(b\) => !fehler\.fehlt\[b\.url\]\);/);
-  assert.match(liste, /sichtbar\.map\(\(b, i\) => <React\.Fragment key=\{b\.url\}>\{i > 0 && <NewsSteg \/>\}<NewsBildAnzeige bild=\{b\} alt=\{bildAlt\(alt, i\)\} fehler=\{fehler\} klassen=\{bildKlassen\(i, sichtbar\.length\)\} \/><\/React\.Fragment>\)/);
+  // versatz = Blätter über den Bildern (0 = keine – dann ist alles wie bisher: Steg erst vor dem zweiten Bild; 1 = ein Video)
+  assert.match(liste, /function NewsBilder\(\{ bilder, alt, fehler, versatz = 0 \}/);
+  assert.match(liste, /sichtbar\.map\(\(b, i\) => <React\.Fragment key=\{b\.url\}>\{i \+ versatz > 0 && <NewsSteg \/>\}<NewsBildAnzeige bild=\{b\} alt=\{bildAlt\(alt, i\)\} fehler=\{fehler\} klassen=\{bildKlassen\(i \+ versatz, sichtbar\.length \+ versatz\)\} \/><\/React\.Fragment>\)/);
   const news = app.slice(app.indexOf('// --- NEWS DER KLIENTEN-APP'), app.indexOf('export default function App() {'));
   assert.equal((news.match(/<img\b/g) || []).length, 1, 'kein zweites <img> an den Bausteinen vorbei');
   assert.equal((news.match(/<NewsBildAnzeige /g) || []).length, 1, 'einzelne Bilder nur über die Liste');
@@ -849,12 +865,15 @@ test('Einbau: jedes News-Bild läuft über einen Baustein – ohne Zuschnitt, oh
   assert.equal((news.match(/NEWS_STEG_KLASSEN/g) || []).length, 1);
   assert.equal(app.includes('NEWS_BILD_KLASSEN_DARUNTER'), false, 'der alte 4-Punkte-Steg ist weg');
   assert.equal(app.includes('NEWS_BILD_KLASSEN'), false, 'die Klassen kommen nur noch über bildKlassen');
-  assert.equal(/object-(cover|contain|fill|none|scale-down)|aspect-\[|aspect-(video|square)|style=\{\{[^}]*(height|objectFit)/.test(news), false);
+  // (der Video-Baustein steht dazwischen und hat eigene Regeln – siehe die Video-Tests weiter unten)
+  const ohneVideo = news.slice(0, news.indexOf('// --- INFOVIDEO IM REITER')) + news.slice(news.indexOf('// Text unter dem Bild'));
+  assert.ok(ohneVideo.length < news.length && ohneVideo.includes('function NewsBanner(') && !ohneVideo.includes('<video'));
+  assert.equal(/object-(cover|contain|fill|none|scale-down)|aspect-\[|aspect-(video|square)|style=\{\{[^}]*(height|objectFit)/.test(ohneVideo), false);
   assert.equal(/background(Image)?:/.test(news), false, 'kein Hintergrundbild (würde beschnitten)');
   // die übrige App zeigt News-Bilder nur über diese Bausteine: Banner mit den Startseiten-Bildern, Karte mit denen des Reiters
   assert.equal((app.match(/<NewsBilder /g) || []).length, 2);
   assert.ok(app.includes('<NewsBilder bilder={startBilder(eintrag)} alt="" fehler={fehler} />'), 'Banner: Bilder ohne Alternativtext (der Knopf trägt die Beschriftung)');
-  assert.ok(app.includes('<NewsBilder bilder={reiterBilder(eintrag)} alt={eintrag.titel} fehler={fehler} />'), 'Karte: Bilder mit dem Titel als Alternativtext');
+  assert.ok(app.includes('const bilder = reiterBilder(eintrag);') && app.includes('<NewsBilder bilder={bilder} alt={eintrag.titel} fehler={fehler} versatz={eintrag.video ? 1 : 0} />'), 'Karte: Bilder mit dem Titel als Alternativtext; unter einem Video mit Steg');
   assert.equal((app.match(/startBilder\(eintrag\)/g) || []).length, 1);
   assert.equal((app.match(/reiterBilder\(eintrag\)/g) || []).length, 1);
   // die Bilder stehen ganz oben in Banner und Karte – vor Titel und Text
@@ -873,15 +892,20 @@ test('Einbau: Reiter „News“ ganz rechts und nur, solange ein Eintrag läuft;
   // Startseite: Banner zwischen „Aufgaben“ und „Stammdaten“, nur mit laufendem Eintrag, der neueste
   const start = app.slice(app.indexOf('const renderDashboard = () => ('), app.indexOf('const renderNews = () => ('));
   const aufgaben = start.indexOf('Aufgaben ({openTasksCount} offen)');
-  const banner = start.indexOf('<NewsBanner eintrag={patNews[0]}');
+  const banner = start.indexOf('<NewsBanner eintrag={newsBannerEintrag}');
   const stammdaten = start.indexOf('>Stammdaten</h3>');
   assert.ok(aufgaben > 0 && banner > aufgaben && stammdaten > banner, 'Reihenfolge Aufgaben – Banner – Stammdaten');
-  assert.match(start, /\{patNews\.length > 0 && \(\s*<NewsBanner eintrag=\{patNews\[0\]\} fehler=\{newsBildFehler\} oeffnen=\{newsOeffnen\} \/>\s*\)\}/);
+  // Banner = neuester Eintrag ohne Video (ohne Videos: der neueste Eintrag, wie bisher); darüber ggf. der Video-Hinweis
+  assert.match(start, /\{\(newsBannerEintrag \|\| newsVideoEintrag\) && \(\s*<NewsBanner eintrag=\{newsBannerEintrag\} video=\{newsVideoEintrag\} fehler=\{newsBildFehler\} oeffnen=\{newsOeffnen\} videoOeffnen=\{newsVideoOeffnen\} \/>\s*\)\}/);
+  assert.match(app, /const newsBannerEintrag = startBanner\(patNews\);/);
+  assert.match(app, /const newsVideoEintrag = startVideo\(patNews, videoGesehen\);/);
   // Tipp auf den Banner: Reiter öffnen und Daten auffrischen wie bei jedem Reiterwechsel (dieselbe Regel wie in der Fußleiste)
   assert.match(app, /const newsOeffnen = \(\) => \{\s*setActiveTab\(NEWS_REITER\);\s*if \(Date\.now\(\) - lastFetchTimeRef\.current > 45000\) fetchData\(true\);\s*\};/);
   assert.ok(app.includes('onClick={() => { setActiveTab(t.id); if (Date.now() - lastFetchTimeRef.current > 45000) fetchData(true); }}'), 'Fußleiste unverändert');
-  // der Reiter öffnet immer von oben – über den Banner wie über die Fußleiste
-  assert.match(app, /useEffect\(\(\) => \{\s*if \(activeTab === NEWS_REITER\) window\.scrollTo\(0, 0\);\s*\}, \[activeTab\]\);/);
+  // der Reiter öffnet immer von oben – über den Banner wie über die Fußleiste (einzige Ausnahme: der Hinweis „Neues
+  // Infovideo“ springt zu seiner Karte, wenn sie nicht ohnehin die oberste ist)
+  assert.match(app, /useEffect\(\(\) => \{\s*if \(activeTab !== NEWS_REITER\) return;\s*const ziel = newsZielRef\.current;\s*newsZielRef\.current = '';\s*const karte = ziel \? document\.getElementById\(newsKartenId\(ziel\)\) : null;\s*if \(karte && karte\.previousElementSibling && karte\.previousElementSibling\.tagName === 'ARTICLE'\) karte\.scrollIntoView\(\{ block: 'start' \}\);\s*else window\.scrollTo\(0, 0\);\s*\}, \[activeTab\]\);/);
+  assert.equal((app.match(/newsZielRef\.current = /g) || []).length, 2, 'das Ziel setzt nur der Video-Hinweis; der Reiterwechsel räumt es ab');
   // der Banner ist als Ganzes ein Knopf
   const bannerBaustein = app.slice(app.indexOf('function NewsBanner('), app.indexOf('function NewsKarte('));
   assert.match(bannerBaustein, /<button type="button" onClick=\{oeffnen\}/);
@@ -892,7 +916,7 @@ test('Einbau: Reiter „News“ ganz rechts und nur, solange ein Eintrag läuft;
   // ohne laufenden Eintrag zurück auf die Startseite
   assert.match(app, /if \(activeTab === NEWS_REITER && patNews\.length === 0\) setActiveTab\('dashboard'\);/);
   // Reiter zeigt ALLE laufenden Einträge mit dem ganzen Text; der Banner nur den ersten Absatz und die Fußnoten
-  assert.ok(app.includes('{patNews.map((n) => <NewsKarte key={n.id} eintrag={n} fehler={newsBildFehler} />)}'));
+  assert.ok(app.includes('{patNews.map((n) => <NewsKarte key={n.id} eintrag={n} fehler={newsBildFehler} videoDienste={newsVideoDienste} />)}'));
   assert.ok(karte.includes('<NewsAbsaetze teile={absaetze(eintrag.text)} />'));
   assert.equal(/startAbsaetze/.test(karte), false);
   assert.ok(bannerBaustein.includes('<NewsAbsaetze teile={startAbsaetze(eintrag.text)} kurz />'));
@@ -902,10 +926,10 @@ test('Einbau: Reiter „News“ ganz rechts und nur, solange ein Eintrag läuft;
 });
 
 test('Einbau: News kommen mit den Startdaten, der „angesehen“-Stand bleibt auf dem Gerät, ein Bildfehler wird nicht gemeldet', () => {
-  assert.match(app, /if \(Array\.isArray\(json\.data\.news\)\) \{\s*setPatNews\(newsListe\(json\.data\.news\)\);\s*setNewsBildFehlt\(\(p\) => \(Object\.keys\(p\)\.length \? \{\} : p\)\);\s*\}/,
+  assert.match(app, /if \(Array\.isArray\(json\.data\.news\)\) \{\s*const liste = newsListe\(json\.data\.news\);\s*patNewsRef\.current = liste;\s*newsStandRef\.current = Date\.now\(\);\s*setPatNews\(liste\);\s*setNewsBildFehlt\(\(p\) => \(Object\.keys\(p\)\.length \? \{\} : p\)\);\s*\}/,
     'frische Liste: Bilder, die vorhin nicht luden, bekommen einen neuen Versuch');
   assert.equal((app.match(/setPatNews\(/g) || []).length, 2, 'gesetzt wird nur beim Laden und beim Wechsel des Klienten');
-  assert.match(app, /setPatNews\(\[\]\);\s*setNewsBildFehlt\(\{\}\);\s*\}, \[patientId\]\);/);
+  assert.match(app, /setPatNews\(\[\]\);\s*patNewsRef\.current = \[\];\s*newsStandRef\.current = 0;\s*setNewsBildFehlt\(\{\}\);\s*\}, \[patientId\]\);/);
   assert.match(app, /if \(patientId\) speichereJson\(newsGesehenSchluessel\(patientId\), stand\);/);
   // Bildfehler: Bild ausblenden – sonst nichts. Kein Nachladen (ein Funkloch auf vielen Geräten würde Abfragen auslösen),
   // keine Meldung (… und Alarm-Mails). Frische Adressen kommen mit dem nächsten vollen Laden.
@@ -916,4 +940,415 @@ test('Einbau: News kommen mit den Startdaten, der „angesehen“-Stand bleibt a
   // die Mitarbeiter-Ansicht kennt keine News
   const mitarbeiter = app.slice(app.indexOf('const maTabFuerZiel'), app.indexOf('const maTabFuerZiel') + 400);
   assert.equal(/news/i.test(mitarbeiter), false);
+});
+
+// =================================================================== Infovideo (Wunsch Karl, 21.12.2026)
+// Kurzvideos im Reiter „News“: Das Büro legt die App-Fassung (MP4) in die Spalte „Video“, dazu optional ein Standbild
+// in dieselbe Zelle. Die App lädt das Video erst beim Antippen; auf der Startseite steht nur ein kleiner Hinweis.
+const MB = 1024 * 1024;
+const film = (id = 'attFilmApp0000001', felder = {}) => ({
+  id, type: 'video/mp4', filename: 'Infovideo Muster App.mp4', size: 4617979,
+  url: `https://bilder.example.invalid/${id}/film`, ...felder,
+});
+const standbild = (id = 'attStandbild00001') => ({
+  id, type: 'image/jpeg', filename: 'Infovideo Muster Standbild.jpg', size: 94478, width: 576, height: 1024,
+  url: `https://bilder.example.invalid/${id}/original`,
+  thumbnails: {
+    small: { url: `https://bilder.example.invalid/${id}/small`, width: 20, height: 36 },
+    large: { url: `https://bilder.example.invalid/${id}/large`, width: 288, height: 512 },
+    full: { url: `https://bilder.example.invalid/${id}/full`, width: 576, height: 1024 },
+  },
+});
+const FILM = { id: 'attFilmApp0000001', url: 'https://bilder.example.invalid/attFilmApp0000001/film' };
+const POSTER = { id: 'attStandbild00001', url: 'https://bilder.example.invalid/attStandbild00001/original', breite: 576, hoehe: 1024 };
+
+test('Video: die erste MP4-Datei der Zelle, das Standbild aus derselben Zelle – sonst das Vorschaubild von Airtable, sonst keines', () => {
+  // leere Zelle: kein Video, kein Grund zur Meldung
+  for (const leer of [undefined, null, '', 0, 'x', {}, [], [null], [7, 'x']]) assert.deepEqual(videoAus(leer), { video: null, grund: '' }, JSON.stringify(leer));
+  // nur das Video: ohne Standbild
+  assert.deepEqual(videoAus([film()]), { video: { ...FILM, poster: null }, grund: '' });
+  // Video + Standbild in einer Zelle – die Reihenfolge ist egal; das Standbild geht unbeschnitten als Original
+  assert.deepEqual(videoAus([film(), standbild()]), { video: { ...FILM, poster: POSTER }, grund: '' });
+  assert.deepEqual(videoAus([standbild(), film()]), { video: { ...FILM, poster: POSTER }, grund: '' });
+  // zwei Bilder: das erste ist das Standbild; ein PDF zählt nicht
+  assert.equal(videoAus([{ id: 'attPdf00000000001', type: 'application/pdf', url: 'https://bilder.example.invalid/x.pdf' }, film(), standbild('attStandbild00002'), standbild()]).video.poster.id, 'attStandbild00002');
+  // ohne Bild in der Zelle: Vorschaubild, das Airtable zum Video erzeugt hat (falls es eines gibt) – „large“ vor „full“
+  const mitVorschau = film('attFilmApp0000002', { thumbnails: { small: { url: 'https://bilder.example.invalid/v/small', width: 20, height: 36 }, large: { url: 'https://bilder.example.invalid/v/large', width: 288, height: 512 }, full: { url: 'https://bilder.example.invalid/v/full', width: 576, height: 1024 } } });
+  assert.deepEqual(videoAus([mitVorschau]).video.poster, { id: 'attFilmApp0000002:large', url: 'https://bilder.example.invalid/v/large', breite: 288, hoehe: 512 });
+  // Vorschau ohne Maße oder mit unbrauchbarer Adresse
+  assert.deepEqual(videoAus([film('attFilmApp0000003', { thumbnails: { large: { url: 'https://bilder.example.invalid/v/large' } } })]).video.poster, { id: 'attFilmApp0000003:large', url: 'https://bilder.example.invalid/v/large', breite: 0, hoehe: 0 });
+  assert.equal(videoAus([film('attFilmApp0000004', { thumbnails: { large: { url: 'javascript:alert(1)', width: 1, height: 1 }, full: 'x' } })]).video.poster, null);
+  // zwei MP4: das erste zählt
+  assert.equal(videoAus([film('attFilmApp0000005'), film('attFilmApp0000006')]).video.id, 'attFilmApp0000005');
+  // die Adresse muss eine Web-Adresse sein
+  assert.deepEqual(videoAus([film('attFilmApp0000007', { url: 'javascript:alert(1)' })]), { video: null, grund: VIDEO_GRUND.keinMp4 });
+  // an die App gehen nur Datei-ID, Adresse und Standbild – kein Dateiname, keine Größe
+  assert.deepEqual(Object.keys(videoAus([film(), standbild()]).video), ['id', 'url', 'poster']);
+  assert.deepEqual(Object.keys(videoAus([film(), standbild()]).video.poster), ['id', 'url', 'breite', 'hoehe']);
+});
+
+test('Video: nur MP4 und höchstens 25 MB – alles andere geht nicht an die App, mit Grund für die Meldung', () => {
+  assert.equal(VIDEO_HOECHSTENS_BYTES, 25 * MB);
+  // MOV direkt vom iPhone (meist HEVC – spielt nicht jedes Android-Handy ab), andere Formate, Tonspur
+  for (const type of ['video/quicktime', 'video/webm', 'video/x-matroska', 'video/mp4v-es', 'audio/mp4', 'application/mp4', 'application/octet-stream', '', undefined, 7]) {
+    assert.deepEqual(videoAus([film('attFilmFalsch0001', { type })]), { video: null, grund: VIDEO_GRUND.keinMp4 }, String(type));
+  }
+  assert.equal(videoAus([film('attFilmGross00001', { type: 'VIDEO/MP4' })]).video.id, 'attFilmGross00001', 'Schreibweise des Typs egal');
+  // Größe: bis einschließlich 25 MB; darüber nicht (ein Rohvideo kostete die Klienten unnötig Datenvolumen)
+  assert.equal(videoAus([film('attFilmGross00002', { size: 25 * MB })]).video.id, 'attFilmGross00002');
+  assert.deepEqual(videoAus([film('attFilmGross00003', { size: 25 * MB + 1 })]), { video: null, grund: VIDEO_GRUND.zuGross });
+  assert.equal(videoAus([film('attFilmGross00004', { size: undefined })]).video.id, 'attFilmGross00004', 'ohne Größenangabe: durchlassen');
+  // zu großes Rohvideo und daneben die App-Fassung: die App-Fassung zählt, keine Meldung
+  assert.deepEqual(videoAus([film('attFilmGross00005', { size: 180 * MB }), film()]), { video: { ...FILM, poster: null }, grund: '' });
+  // nur ein Standbild in der Zelle: Es fehlt das Video
+  assert.deepEqual(videoAus([standbild()]), { video: null, grund: VIDEO_GRUND.keinMp4 });
+  assert.deepEqual(videoAus([{}]), { video: null, grund: VIDEO_GRUND.keinMp4 });
+});
+
+test('Video im Eintrag: eigenes Feld, im Schlüssel nur wenn vorhanden – laufende Einträge ohne Video gelten nicht noch einmal als neu', () => {
+  // ohne Video: Schlüssel Zeichen für Zeichen wie vor dieser Fassung
+  const [ohne] = newsFuerApp([eintrag('recNewsVideo00001', { [F.bild2]: [zweites()], [F.bildStart]: [quer()] })], HEUTE);
+  assert.equal(ohne.key, 'recNewsVideo00001|attFlyerHoch00001,attZweitesBild001|attBannerQuer0001');
+  assert.equal(ohne.video, null);
+  // mit Video: die Datei-ID hängt hinten an (ein neues Video gilt wieder als neu – roter Punkt am Reiter)
+  const [mit] = newsFuerApp([eintrag('recNewsVideo00002', { [F.video]: [film(), standbild()] })], HEUTE);
+  assert.equal(mit.key, 'recNewsVideo00002|attFlyerHoch00001||attFilmApp0000001');
+  assert.deepEqual(mit.video, { ...FILM, poster: POSTER });
+  assert.equal(ids(mit.bilder).join(), 'attFlyerHoch00001', 'die Bilder des Eintrags bleiben daneben bestehen');
+  // das Standbild zählt nicht zum Schlüssel (ein getauschtes Standbild ist kein neues Video)
+  assert.equal(newsFuerApp([eintrag('recNewsVideo00002', { [F.video]: [film(), standbild('attStandbild00009')] })], HEUTE)[0].key, mit.key);
+  // nur ein Video, sonst nichts: Der Eintrag zählt (keine „leere Zeile“)
+  const nurFilm = { id: 'recNewsVideo00003', createdTime: '2026-12-21T17:58:27.000Z', fields: { [F.status]: 'Anzeigen', [F.video]: [film()] } };
+  assert.deepEqual(newsFuerApp([nurFilm], HEUTE), [{ id: 'recNewsVideo00003', key: 'recNewsVideo00003|||attFilmApp0000001', titel: '', text: '', telefon: '', bilder: [], bilderStart: [], video: { ...FILM, poster: null } }]);
+  // unbrauchbare Datei: Der Eintrag steht ohne Video da; der Grund landet in den Hinweisen (für die Meldung)
+  const hinweise = [];
+  const liste = newsFuerApp([eintrag('recNewsVideo00004', { [F.video]: [film('attFilmFalsch0002', { type: 'video/quicktime' })] }), eintrag('recNewsVideo00005', { [F.video]: [film('attFilmGross00006', { size: 60 * MB })] }), eintrag('recNewsVideo00006', { [F.video]: [film()] }), eintrag('recNewsVideo00007')], HEUTE, { hinweise });
+  assert.deepEqual(liste.map((n) => [n.id, !!n.video]), [['recNewsVideo00004', false], ['recNewsVideo00005', false], ['recNewsVideo00006', true], ['recNewsVideo00007', false]]);
+  assert.deepEqual(hinweise, [{ id: 'recNewsVideo00004', grund: VIDEO_GRUND.keinMp4 }, { id: 'recNewsVideo00005', grund: VIDEO_GRUND.zuGross }]);
+  // ein Video in einer beendeten oder abgelaufenen Zeile meldet sich nicht
+  const still = [];
+  newsFuerApp([eintrag('recNewsVideo00008', { [F.status]: 'Beendet', [F.video]: [standbild()] }), eintrag('recNewsVideo00009', { [F.bis]: '2026-12-01', [F.video]: [standbild()] })], HEUTE, { hinweise: still });
+  assert.deepEqual(still, []);
+});
+
+test('Video: eine unbrauchbare Datei meldet sich dem Betreiber – je Eintrag und Grund höchstens einmal je Stunde', async () => {
+  newsMerkerZuruecksetzen();
+  const zeilen = [eintrag('recNewsAlarm00001', { [F.video]: [film('attFilmFalsch0003', { type: 'video/quicktime' })] }), eintrag('recNewsAlarm00002', { [F.video]: [film()] })];
+  newsWelt([antwort(200, { records: zeilen })]);
+  let uhr = 1_000_000;
+  const jetzt = () => uhr;
+  let lauf = await mitAlarmZaehler(() => newsLaden(HEUTE, { jetzt }));
+  assert.deepEqual(lauf.wert.map((n) => [n.id, !!n.video]), [['recNewsAlarm00001', false], ['recNewsAlarm00002', true]], 'der Eintrag bleibt – nur ohne Video');
+  assert.equal(lauf.alarme.length, 1);
+  assert.match(lauf.alarme[0], /api\/app-data News: Das Video im Eintrag recNewsAlarm00001 wird in der App nicht angezeigt – kein MP4/);
+  assert.equal(/Musterangebot|Infovideo Muster|bilder\.example/.test(lauf.alarme[0]), false, 'kein Titel, kein Dateiname, keine Adresse in der Meldung');
+  // gleich danach und kurz vor Ablauf der Stunde: still
+  uhr += 60_000;
+  assert.equal((await mitAlarmZaehler(() => newsLaden(HEUTE, { jetzt }))).alarme.length, 0);
+  uhr = 1_000_000 + NEWS_ALARM_ABSTAND_MS - 1;
+  assert.equal((await mitAlarmZaehler(() => newsLaden(HEUTE, { jetzt }))).alarme.length, 0);
+  // nach einer Stunde wieder
+  uhr = 1_000_000 + NEWS_ALARM_ABSTAND_MS;
+  assert.equal((await mitAlarmZaehler(() => newsLaden(HEUTE, { jetzt }))).alarme.length, 1);
+  // ein anderer Eintrag oder ein anderer Grund meldet sich eigens
+  newsWelt([antwort(200, { records: [...zeilen, eintrag('recNewsAlarm00003', { [F.video]: [film('attFilmGross00007', { size: 90 * MB })] })] })]);
+  lauf = await mitAlarmZaehler(() => newsLaden(HEUTE, { jetzt }));
+  assert.equal(lauf.alarme.length, 1);
+  assert.match(lauf.alarme[0], /recNewsAlarm00003 .* größer als 25 MB/);
+  // ohne Fehler in der Spalte: nie eine Meldung
+  newsMerkerZuruecksetzen();
+  newsWelt([antwort(200, { records: [eintrag('recNewsAlarm00004', { [F.video]: [film(), standbild()] }), eintrag('recNewsAlarm00005')] })]);
+  assert.equal((await mitAlarmZaehler(() => newsLaden(HEUTE, { jetzt }))).alarme.length, 0);
+  newsMerkerZuruecksetzen();
+});
+
+test('Vercel-Preview: dort stehen auch Entwürfe (im Titel gekennzeichnet) – in der Live-App nie', async () => {
+  const merk = process.env.VERCEL_ENV;
+  try {
+    // erkannt wird die Preview allein an VERCEL_ENV
+    for (const [wert, soll] of [[undefined, false], ['', false], ['production', false], ['development', false], ['Preview', false], ['preview', true]]) {
+      if (wert === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = wert;
+      assert.equal(istVorschau(), soll, String(wert));
+    }
+    assert.equal(NEWS_STATUS_ENTWURF, 'Entwurf');
+    // Abfrage: live nur „Anzeigen“, in der Preview zusätzlich „Entwurf“ – beides über die Feld-ID
+    assert.equal(new URLSearchParams(newsAbfrage(false, false)).get('filterByFormula'), "{fld6U1WLNCYE84cAV} = 'Anzeigen'");
+    assert.equal(new URLSearchParams(newsAbfrage(false, true)).get('filterByFormula'), "OR({fld6U1WLNCYE84cAV} = 'Anzeigen', {fld6U1WLNCYE84cAV} = 'Entwurf')");
+    assert.equal(newsAbfrage(true, true), newsAbfrage(true, false), 'schlicht gelesen wird immer alles – gefiltert wird im Code');
+    const zeilen = [
+      eintrag('recNewsEntwurf001', { [F.status]: 'Entwurf', [F.titel]: 'Musterfilm', [F.video]: [film()] }, '2026-12-21T17:58:27.000Z'),
+      eintrag('recNewsEntwurf002'),
+      eintrag('recNewsEntwurf003', { [F.status]: 'Beendet' }),
+      eintrag('recNewsEntwurf004', { [F.status]: 'Entwurf', [F.titel]: '', [F.text]: '', [F.bild]: [] }),
+      eintrag('recNewsEntwurf005', { [F.status]: 'Entwurf', [F.bis]: '2026-12-01' }),
+    ];
+    // Regel: ohne Schalter nie ein Entwurf; mit Schalter Entwürfe mit Kennzeichen – „Beendet“, leere und abgelaufene nie
+    assert.deepEqual(newsFuerApp(zeilen, HEUTE).map((n) => n.id), ['recNewsEntwurf002']);
+    assert.deepEqual(newsFuerApp(zeilen, HEUTE, {}).map((n) => n.id), ['recNewsEntwurf002']);
+    const vorschau = newsFuerApp(zeilen, HEUTE, { mitEntwurf: true });
+    assert.deepEqual(vorschau.map((n) => [n.id, n.titel]), [['recNewsEntwurf001', '[Entwurf] Musterfilm'], ['recNewsEntwurf002', 'Musterangebot'], ['recNewsEntwurf004', '[Entwurf]']]);
+    assert.equal(NEWS_ENTWURF_VORSATZ, '[Entwurf] ');
+    assert.equal(vorschau[0].video.id, 'attFilmApp0000001', 'so lässt sich ein Video prüfen, bevor es ein Klient sieht');
+    // Laden: live fragt nur nach „Anzeigen“ und zeigt keinen Entwurf – auch wenn Airtable (schlicht gelesen) alle Zeilen liefert
+    for (const [wert, formel, erwartet] of [
+      ['production', "{fld6U1WLNCYE84cAV} = 'Anzeigen'", ['recNewsEntwurf002']],
+      [undefined, "{fld6U1WLNCYE84cAV} = 'Anzeigen'", ['recNewsEntwurf002']],
+      ['preview', "OR({fld6U1WLNCYE84cAV} = 'Anzeigen', {fld6U1WLNCYE84cAV} = 'Entwurf')", ['recNewsEntwurf001', 'recNewsEntwurf002', 'recNewsEntwurf004']],
+    ]) {
+      if (wert === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = wert;
+      newsMerkerZuruecksetzen();
+      const p = newsWelt([antwort(200, { records: zeilen })]);
+      assert.deepEqual((await newsLaden(HEUTE)).map((n) => n.id), erwartet, String(wert));
+      assert.equal(p.aufrufe.length, 1);
+      assert.equal(p.aufrufe[0].formel, formel, String(wert));
+    }
+  } finally {
+    if (merk === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = merk;
+    newsMerkerZuruecksetzen();
+  }
+});
+
+test('Fehlermeldungen der App: „news-video“ ist gedrosselt (eine Mail je Stunde und Instanz) – alle anderen Quellen wie bisher', async () => {
+  assert.deepEqual(GEDROSSELT_MS, { 'frontend/news-video': 60 * 60 * 1000 });
+  assert.throws(() => { GEDROSSELT_MS['frontend/fetchData'] = 1; }, TypeError);
+  meldungMerkerZuruecksetzen();
+  const t = 5_000_000;
+  assert.equal(meldungErlaubt('frontend/news-video', t), true);
+  assert.equal(meldungErlaubt('frontend/news-video', t + 1), false);
+  assert.equal(meldungErlaubt('frontend/news-video', t + 60 * 60 * 1000 - 1), false);
+  assert.equal(meldungErlaubt('frontend/news-video', t + 60 * 60 * 1000), true);
+  assert.equal(meldungErlaubt('frontend/news-video', t + 60 * 60 * 1000 + 5), false);
+  // jede andere Quelle: immer (auch eine erfundene, auch geerbte Namen)
+  for (const quelle of ['frontend/fetchData', 'frontend/video-anleitung', 'frontend/news-video ', 'news-video', '', 'toString', 'constructor', '__proto__']) {
+    for (let i = 0; i < 3; i++) assert.equal(meldungErlaubt(quelle, t), true, quelle);
+  }
+  // am Endpunkt: zwei Meldungen kurz nacheinander -> eine Mail; die Antwort ist beide Male „ok“
+  meldungMerkerZuruecksetzen();
+  const echt = console.warn;
+  const mails = [];
+  console.warn = (...a) => { if (String(a[0]).startsWith('[alert]')) mails.push(String(a[1])); };
+  try {
+    const senden = async (source) => {
+      const res = antwortObjekt();
+      await meldeFehler({ method: 'POST', headers: {}, body: { source, message: 'News-Video lässt sich nicht abspielen (Fehler 4)', context: { video: 'attFilmApp0000001' } }, query: {} }, res);
+      await kurzWarten(5);
+      return res;
+    };
+    for (let i = 0; i < 3; i++) {
+      const res = await senden('frontend/news-video');
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.body, { status: 'ok' });
+    }
+    assert.equal(mails.length, 1, 'eine Mail für drei Meldungen');
+    assert.match(mails[0], /Frontend-Fehler: frontend\/news-video/);
+    for (let i = 0; i < 3; i++) await senden('frontend/fetchData');
+    assert.equal(mails.length, 4, 'andere Quellen: jede Meldung eine Mail');
+  } finally {
+    console.warn = echt;
+    meldungMerkerZuruecksetzen();
+  }
+});
+
+// =================================================================== App: Regeln zum Video (src/news.ts)
+const E_FILM = (felder = {}) => E({ id: 'recNewsFilm000001', key: 'recNewsFilm000001|||attFilmApp0000001', titel: 'Musterfilm', bilder: [], bilderStart: [], video: { ...FILM, poster: POSTER }, ...felder });
+
+test('App: Video aus der Antwort des Servers – nur mit Web-Adresse; ein Eintrag nur mit Video bleibt', () => {
+  assert.deepEqual(N.newsVideo({ ...FILM, poster: POSTER }), { ...FILM, poster: POSTER });
+  assert.deepEqual(N.newsVideo({ ...FILM, poster: null }), { ...FILM, poster: null });
+  assert.deepEqual(N.newsVideo({ ...FILM }), { ...FILM, poster: null });
+  assert.deepEqual(N.newsVideo({ ...FILM, poster: { url: 'javascript:alert(1)' }, dateiname: 'x.mp4', size: 7 }), { ...FILM, poster: null }, 'unbrauchbares Standbild entfällt, weitere Angaben auch');
+  assert.deepEqual(N.newsVideo({ url: FILM.url }), { id: FILM.url, url: FILM.url, poster: null }, 'ohne Datei-ID gilt die Adresse als Kennung');
+  for (const roh of [undefined, null, '', 0, 'x', [], {}, { id: 'attX' }, { id: 'attX', url: '' }, { id: 'attX', url: '/film.mp4' }, { id: 'attX', url: 'javascript:alert(1)' }, { id: 'attX', url: 'https://b.example.invalid/a b.mp4' }, { id: 'attX', url: 7 }]) {
+    assert.equal(N.newsVideo(roh), null, JSON.stringify(roh));
+  }
+  assert.deepEqual(N.newsListe([E_FILM()]), [E_FILM()]);
+  // nur ein Video, sonst nichts: zählt; mit unbrauchbarem Video und sonst nichts: entfällt wie jede leere Zeile
+  assert.deepEqual(N.newsListe([{ id: 'recNurFilm0000001', video: { ...FILM } }]), [{ id: 'recNurFilm0000001', key: 'recNurFilm0000001', titel: '', text: '', telefon: '', bilder: [], bilderStart: [], video: { ...FILM, poster: null } }]);
+  assert.deepEqual(N.newsListe([{ id: 'recNurFilm0000002', video: { id: 'attX', url: '/film.mp4' } }]), []);
+  // ohne das Feld (ältere Antwort des Servers): video = null, alles andere wie bisher
+  const alt = E(); delete alt.video;
+  assert.deepEqual(N.newsListe([alt]), [E()]);
+});
+
+test('App, Startseite: Banner = neuester Eintrag ohne Video; Hinweis = neuestes Video, das auf dem Gerät noch nicht lief', () => {
+  const flyer1 = E({ id: 'recNewsStart00001', key: 'k1' });
+  const flyer2 = E({ id: 'recNewsStart00002', key: 'k2', titel: 'Älteres Angebot' });
+  const film1 = E_FILM({ id: 'recNewsStart00003', key: 'k3', video: { id: 'attFilmApp0000011', url: 'https://bilder.example.invalid/f1', poster: null } });
+  const film2 = E_FILM({ id: 'recNewsStart00004', key: 'k4', titel: 'Älterer Film', video: { id: 'attFilmApp0000012', url: 'https://bilder.example.invalid/f2', poster: null } });
+  // ohne Videos: wie bisher der neueste Eintrag, kein Hinweis
+  assert.equal(N.startBanner([flyer1, flyer2]), flyer1);
+  assert.equal(N.startVideo([flyer1, flyer2], null), null);
+  assert.equal(N.startVideo([flyer1, flyer2], ['attFilmApp0000011']), null);
+  // neuer Eintrag mit Video ganz oben: Der Banner bleibt beim Flyer, dazu der Hinweis
+  assert.equal(N.startBanner([film1, flyer1, flyer2]), flyer1);
+  assert.equal(N.startVideo([film1, flyer1, flyer2], null), film1);
+  assert.equal(N.startVideo([film1, flyer1, flyer2], []), film1);
+  // Video schon gestartet: kein Hinweis mehr (im Reiter bleibt es) – ein älteres, noch nicht gestartetes rückt nach
+  assert.equal(N.startVideo([film1, flyer1], ['attFilmApp0000011']), null);
+  assert.equal(N.startVideo([film1, film2, flyer1], ['attFilmApp0000011']), film2);
+  assert.equal(N.startVideo([film1, film2, flyer1], ['attFilmApp0000012']), film1);
+  assert.equal(N.startVideo([film1, film2], ['attFilmApp0000012', 'attFilmApp0000011', 'attAnderes']), null);
+  // ein neues Video im selben Eintrag (andere Datei-ID) gilt wieder als neu
+  assert.equal(N.startVideo([{ ...film1, video: { ...film1.video, id: 'attFilmApp0000013' } }], ['attFilmApp0000011']).id, 'recNewsStart00003');
+  // nur Einträge mit Video: kein Banner
+  assert.equal(N.startBanner([film1, film2]), null);
+  // ein Eintrag mit Video UND Bildern bekommt auf der Startseite nur den Hinweis – der Banner zeigt den nächsten ohne Video
+  const beides = E({ id: 'recNewsStart00005', key: 'k5', video: { id: 'attFilmApp0000014', url: 'https://bilder.example.invalid/f4', poster: null } });
+  assert.equal(N.startBanner([beides, flyer2]), flyer2);
+  assert.equal(N.startVideo([beides, flyer2], null), beides);
+  // unerwartete Eingaben
+  for (const leer of [[], null, undefined]) { assert.equal(N.startBanner(leer), null); assert.equal(N.startVideo(leer, null), null); }
+  assert.equal(N.startVideo([film1], 'kein Feld'), film1);
+  assert.equal(N.NEWS_VIDEO_HINWEIS, 'Neues Infovideo');
+});
+
+test('App: Rundung der Blätter einer Karte – Bilder wie bisher; ein Video darüber zählt als oberstes Blatt', () => {
+  const B = 'block w-full h-auto bg-[#F9F7F4]';
+  // unverändert (diese Zeichenketten standen schon vor dem Video in der App)
+  assert.equal(N.bildKlassen(0, 1), B);
+  assert.equal(N.bildKlassen(0, 2), `${B} rounded-b-3xl`);
+  assert.equal(N.bildKlassen(1, 2), `${B} rounded-t-3xl`);
+  assert.equal(N.bildKlassen(1, 3), `${B} rounded-3xl`);
+  // die Rundung allein (für das Video)
+  assert.equal(N.eckenKlassen(0, 1), '');
+  assert.equal(N.eckenKlassen(0, 0), '');
+  assert.equal(N.eckenKlassen(0, 2), 'rounded-b-3xl');
+  assert.equal(N.eckenKlassen(1, 3), 'rounded-3xl');
+  assert.equal(N.eckenKlassen(2, 3), 'rounded-t-3xl');
+  // Video + zwei Bilder = drei Blätter: Video unten rund, erstes Bild rundum, zweites oben
+  assert.deepEqual([N.eckenKlassen(0, 3), N.bildKlassen(0 + 1, 2 + 1), N.bildKlassen(1 + 1, 2 + 1)], ['rounded-b-3xl', `${B} rounded-3xl`, `${B} rounded-t-3xl`]);
+  // das Video füllt die Breite, wird nie höher als 70 % des Bildschirms und nie beschnitten
+  assert.equal(N.NEWS_VIDEO_KLASSEN, 'block w-full h-auto max-h-[70vh] bg-black');
+  assert.equal(/object-(cover|fill)/.test(N.NEWS_VIDEO_KLASSEN), false);
+});
+
+test('App: Maße, Adressen und Meldung beim Video', () => {
+  const v = { ...FILM, poster: POSTER };
+  // Platz im Seitenverhältnis des Standbilds; sobald das Video seine Maße kennt, diese
+  assert.deepEqual(N.videoMasse(v), { width: 576, height: 1024 });
+  assert.deepEqual(N.videoMasse(v, null), { width: 576, height: 1024 });
+  assert.deepEqual(N.videoMasse(v, { breite: 1080, hoehe: 1920 }), { width: 1080, height: 1920 });
+  assert.deepEqual(N.videoMasse(v, { breite: 0, hoehe: 1920 }), { width: 576, height: 1024 });
+  assert.deepEqual(N.videoMasse({ ...FILM, poster: null }), {}, 'ohne Standbild unbekannt (die App nimmt 16:9 an)');
+  assert.deepEqual(N.videoMasse({ ...FILM, poster: { ...POSTER, breite: 0, hoehe: 0 } }), {});
+  assert.deepEqual(N.videoMasse({ ...FILM, poster: null }, { breite: 1280.4, hoehe: 719.6 }), { width: 1280, height: 720 });
+  // frische Adresse desselben Videos aus einer neu geladenen Liste
+  const liste = [E(), E_FILM(), E_FILM({ id: 'recNewsFilm000002', video: { id: 'attFilmApp0000021', url: 'https://bilder.example.invalid/neu', poster: null } })];
+  assert.equal(N.videoAdresse(liste, 'attFilmApp0000001'), FILM.url);
+  assert.equal(N.videoAdresse(liste, 'attFilmApp0000021'), 'https://bilder.example.invalid/neu');
+  assert.equal(N.videoAdresse(liste, 'attGibtEsNicht0001'), '');
+  for (const leer of [null, undefined, []]) assert.equal(N.videoAdresse(leer, 'attFilmApp0000001'), '');
+  // gemeldet wird nur ein Problem mit der Datei (3 = nicht dekodierbar, 4 = Quelle nicht abspielbar) – und nur, wenn
+  // unmittelbar davor frische Daten kamen und das Gerät online ist. Ein Funkloch meldet sich nie.
+  for (const code of [0, 1, 2, 3, 4, 5]) {
+    assert.equal(N.videoFehlerMelden(code, true, true), code === 3 || code === 4, `Fehler ${code}`);
+    assert.equal(N.videoFehlerMelden(code, false, true), false, `Fehler ${code} ohne frische Daten`);
+    assert.equal(N.videoFehlerMelden(code, true, false), false, `Fehler ${code} offline`);
+  }
+  // auf dem Gerät gemerkt wird nur über Schlüssel mit Kennungen – kein Name, kein Titel
+  assert.equal(N.videoGesehenSchluessel('recKlientMuster01'), 'wl_pat_news_video_gesehen_recKlientMuster01');
+  assert.equal(N.videoFehlerSchluessel('attFilmApp0000001'), 'wl_news_video_fehler_attFilmApp0000001');
+  assert.equal(N.newsKartenId('recNewsFilm000001'), 'news-recNewsFilm000001');
+});
+
+// =================================================================== Einbau des Videos in App.tsx und sw.js
+test('Einbau: das Video lädt erst beim Antippen – kein automatischer Start, Standbild mit großem Knopf, nie beschnitten', () => {
+  const von = app.indexOf('function NewsVideoAnzeige(');
+  const baustein = app.slice(von, app.indexOf('// Startseite: kleiner Hinweis auf ein neues Infovideo'));
+  assert.ok(von > 0 && baustein.length > 500);
+  // genau ein <video> im News-Teil; das Erklärvideo der Upload-Seite bleibt, wie es war
+  const news = app.slice(app.indexOf('// --- NEWS DER KLIENTEN-APP'), app.indexOf('export default function App() {'));
+  assert.equal((news.match(/<video\b/g) || []).length, 1);
+  assert.equal((app.match(/<video\b/g) || []).length, 2);
+  assert.ok(app.includes('<video src="/anleitung.mp4" poster="/anleitung-poster.jpg" controls playsInline autoPlay preload="metadata"'), 'Erklärvideo unverändert');
+  const video = baustein.slice(baustein.indexOf('<video'), baustein.indexOf('</video>') + 8).replace(/\s+/g, ' ');
+  assert.equal(video, '<video ref={ref} poster={video.poster ? video.poster.url : undefined} {...masse} preload="none" playsInline controls={zustand === \'laedt\' || zustand === \'laeuft\'} className={`${NEWS_VIDEO_KLASSEN}${massBekannt ? \'\' : \' aspect-video\'}`} aria-label={titel ? `Video: ${titel}` : \'Video\'} onPlaying={beimSpielen} onLoadedMetadata={beiMetadaten} onEnded={beimEnde} onError={beiFehler}> <source src={quelle} type="video/mp4" onError={beiFehler} /> </video>');
+  // Die Adresse steht im <source> mit Typangabe (Airtable liefert Originaldateien ohne Videotyp – das iPhone braucht
+  // die Angabe); deshalb wirkt eine neue Adresse erst nach load(), und ein Ladefehler ohne Fehlercode zählt als 4
+  assert.equal(/<video[^>]*\ssrc=/.test(baustein), false, 'kein src am Video selbst');
+  assert.match(baustein, /useEffect\(\(\) => \{\s*const v = ref\.current;\s*if \(!v \|\| quelleGeladenRef\.current === quelle\) return;\s*quelleGeladenRef\.current = quelle;\s*try \{ v\.load\(\); \} catch \(_\) \{[^}]*\}\s*\}, \[quelle\]\);/);
+  assert.match(baustein, /const code = \(v\.error && v\.error\.code\) \|\| \(v\.networkState === 3 \? 4 : 0\);/);
+  // nichts, was von selbst lädt oder startet; nichts, was beschneidet
+  assert.equal(/autoPlay|autoplay|preload="(auto|metadata)"|\bmuted\b|\bloop\b/.test(baustein), false);
+  assert.equal(/object-(cover|fill|none)|style=\{\{/.test(baustein), false);
+  // abgespielt wird nur auf einen Tipp: play() steht allein in abspielen(), und das rufen nur der Knopf (starten) und der
+  // zweite Versuch nach dem Auffrischen der Adresse
+  assert.equal((baustein.match(/\.play\(\)/g) || []).length, 1);
+  assert.equal((baustein.match(/\babspielen\(\);/g) || []).length, 2);
+  assert.match(baustein, /const starten = \(\) => \{\s*aufgefrischtRef\.current = false; frischRef\.current = false; positionRef\.current = 0;\s*abspielen\(\);\s*try \{ if \(kastenRef\.current\) kastenRef\.current\.scrollIntoView\(\{ block: 'nearest', behavior: 'smooth' \}\); \} catch \(_\) \{[^}]*\}\s*\};/,
+    'erst abspielen (noch im Tipp), dann das Video ganz ins Bild holen');
+  // über der Fußleiste: Der Kasten hält beim Hereinholen unten Abstand (die Leiste ist rund 105 Punkte hoch)
+  assert.ok(baustein.includes('<div ref={kastenRef} className={`relative bg-black overflow-hidden scroll-mt-4 scroll-mb-32${ecken ? ` ${ecken}` : \'\'}`} data-news-video={zustand}>'));
+  assert.equal((baustein.match(/onClick=\{starten\}/g) || []).length, 2, 'Abspielknopf und „Erneut versuchen“');
+  assert.match(baustein, /\{zustand === 'bereit' && \(\s*<button type="button" onClick=\{starten\} aria-label=\{`Video abspielen\$\{titel \? `: \$\{titel\}` : ''\}`\}/);
+  // es läuft nur ein Video; im Hintergrund hält es an
+  assert.match(baustein, /if \(laufendesNewsVideo && laufendesNewsVideo !== v\) laufendesNewsVideo\.pause\(\);/);
+  assert.match(baustein, /if \(document\.visibilityState === 'hidden' && ref\.current\) ref\.current\.pause\(\);/);
+  // solange es lädt oder läuft, bleibt die Adresse stehen (eine neue würde das Abspielen zurücksetzen)
+  assert.match(baustein, /useEffect\(\(\) => \{\s*if \(zustand === 'bereit' \|\| zustand === 'fehler'\) setQuelle\(video\.url\);\s*\}, \[video\.url, zustand\]\);/);
+  // Karte: das Video steht zuoberst, vor den Bildern; ein getauschtes Video beginnt neu (key)
+  const karte = app.slice(app.indexOf('function NewsKarte('), app.indexOf('export default function App() {'));
+  assert.ok(karte.indexOf('<NewsVideoAnzeige ') > 0 && karte.indexOf('<NewsVideoAnzeige ') < karte.indexOf('<NewsBilder '));
+  assert.ok(karte.includes('{eintrag.video && <NewsVideoAnzeige key={eintrag.video.id} video={eintrag.video} titel={eintrag.titel} eintragId={eintrag.id} dienste={videoDienste} ecken={eckenKlassen(0, 1 + sichtbareBilder)} />}'));
+  assert.equal((app.match(/<NewsVideoAnzeige /g) || []).length, 1);
+  assert.ok(karte.includes('<article id={newsKartenId(eintrag.id)} className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">'));
+});
+
+test('Einbau: scheitert das Abspielen, holt die App einmal frische Adressen – erst dann der Hinweis; gemeldet wird einmal je Gerät', () => {
+  const baustein = app.slice(app.indexOf('function NewsVideoAnzeige('), app.indexOf('// Startseite: kleiner Hinweis auf ein neues Infovideo'));
+  const fehler = baustein.slice(baustein.indexOf('const beiFehler = async () => {'), baustein.indexOf('const beimSpielen = () => {'));
+  // ohne Abspielwunsch und bei „abgebrochen“ passiert nichts
+  assert.match(fehler, /if \(!v \|\| !gewolltRef\.current\) return;[^\n]*\s*[^\n]*\s*const code = \(v\.error && v\.error\.code\) \|\| \(v\.networkState === 3 \? 4 : 0\);\s*if \(code === 1\) return;[^\n]*\s*if \(behandeltRef\.current === versuchRef\.current\) return;[^\n]*\s*behandeltRef\.current = versuchRef\.current;/,
+    'jeder Versuch wird nur einmal behandelt (error-Ereignis und abgelehntes play() melden denselben Fehlschlag)');
+  // nach einem Fehlschlag setzt ein neuer Tipp neu an (ein Player im Fehlerzustand lädt von sich aus nichts mehr)
+  assert.match(baustein, /versuchRef\.current \+= 1;\s*setZustand\('laedt'\);[\s\S]{0,260}if \(v\.error \|\| v\.networkState === 3\) \{ try \{ v\.load\(\); \} catch \(_\) \{[^}]*\} \}[^\n]*\s*let p: Promise<void> \| undefined;\s*try \{ p = v\.play\(\); \}/);
+  assert.match(baustein, /if \(!lebtRef\.current \|\| !e \|\| e\.name === 'AbortError'\) return;\s*if \(e\.name === 'NotAllowedError'\) \{ gewolltRef\.current = false; setZustand\('bereit'\); return; \}\s*beiFehler\(\);/);
+  // erster Fehlschlag: auffrischen, Stelle merken, mit der neuen Adresse laden – ohne Meldung
+  const erster = fehler.slice(fehler.indexOf('if (!aufgefrischtRef.current) {'), fehler.indexOf('// Zweiter Fehlschlag'));
+  assert.match(erster, /aufgefrischtRef\.current = true;\s*positionRef\.current = v\.currentTime \|\| 0;\s*const liste = await diensteRef\.current\.auffrischen\(\);\s*if \(!lebtRef\.current \|\| !gewolltRef\.current\) return;\s*frischRef\.current = !!liste;\s*const neu = videoAdresse\(liste, video\.id\);\s*if \(neu\) setQuelle\(neu\);\s*setLadeAuftrag\(\(n\) => n \+ 1\);\s*return;/);
+  assert.equal(/reportClientError|setZustand\('fehler'\)/.test(erster), false);
+  // zweiter Fehlschlag: Hinweis; Meldung nur nach der Regel und nur einmal je Gerät und Video
+  const zweiter = fehler.slice(fehler.indexOf('// Zweiter Fehlschlag'));
+  assert.match(zweiter, /gewolltRef\.current = false;\s*setZustand\('fehler'\);\s*if \(videoFehlerMelden\(code, frischRef\.current, navigator\.onLine !== false\) && !ladeJson<boolean>\(videoFehlerSchluessel\(video\.id\), false\)\) \{\s*speichereJson\(videoFehlerSchluessel\(video\.id\), true\);\s*reportClientError\('news-video', `News-Video lässt sich nicht abspielen \(Fehler \$\{code\}\)`, \{ eintrag: eintragId, video: video\.id, meldung \}\);\s*\}/);
+  assert.equal((app.match(/reportClientError\('news-video'/g) || []).length, 1);
+  assert.equal(/titel|\.url/.test(zweiter), false, 'in der Meldung nur Kennungen – kein Titel, keine Adresse');
+  // nach dem Auffrischen: laden und an derselben Stelle weiter
+  assert.match(baustein, /useEffect\(\(\) => \{\s*if \(!ladeAuftrag\) return;\s*const v = ref\.current;\s*if \(!v \|\| !gewolltRef\.current\) return;\s*v\.load\(\);\s*abspielen\(\);\s*\}, \[ladeAuftrag\]\);/);
+  assert.match(baustein, /if \(positionRef\.current > 0\) \{\s*try \{ v\.currentTime = positionRef\.current; \}/);
+  // der Hinweis in der Karte: ruhiger Text und ein Knopf – kein Fehlercode für den Klienten
+  assert.ok(baustein.includes('Das Video lässt sich gerade nicht abspielen. Bitte später noch einmal versuchen.'));
+  assert.ok(baustein.includes('>Erneut versuchen</button>'));
+  // die Dienste der App: frische News still holen (News kommen nur mit den Mitteilungen), laufende Abfrage abwarten
+  const dienste = app.slice(app.indexOf('const newsVideoDienste: NewsVideoDienste = {'), app.indexOf('// Ein News-Bild lädt nicht'));
+  assert.match(dienste, /auffrischen: async \(\) => \{\s*for \(let i = 0; i < 40 && isFetchingRef\.current; i\+\+\) await new Promise\(\(r\) => setTimeout\(r, 250\)\);\s*const vorher = newsStandRef\.current;\s*patMitteilungenErzwingenRef\.current = true;[^\n]*\s*try \{ await fetchDataRef\.current\(true, true, true\); \} catch \(_\) \{[^}]*\}\s*return newsStandRef\.current > vorher \? patNewsRef\.current : null;\s*\},/);
+  // „gestartet“ bleibt auf dem Gerät: nur die Datei-ID, je Klient
+  assert.match(dienste, /gestartet: \(videoId\) => \{\s*if \(!videoId \|\| \(videoGesehen \|\| \[\]\)\.includes\(videoId\)\) return;\s*const stand = gesehenErgaenzen\(videoGesehen, \[videoId\]\);\s*setVideoGesehen\(stand\);\s*if \(patientId\) speichereJson\(videoGesehenSchluessel\(patientId\), stand\);\s*\},/);
+  assert.match(app, /const v = patientId \? ladeJson<any>\(videoGesehenSchluessel\(patientId\), null\) : null;\s*setVideoGesehen\(Array\.isArray\(v\) \? v : null\);/);
+});
+
+test('Einbau, Startseite: nur ein kleiner Hinweis „Neues Infovideo“ – kein Bild, kein Video, nichts wird dafür geladen', () => {
+  const hinweis = app.slice(app.indexOf('function NewsVideoHinweis('), app.indexOf('// Text unter dem Bild'));
+  assert.ok(hinweis.length > 300);
+  assert.ok(hinweis.includes("<button type=\"button\" onClick={oeffnen} aria-label={`${NEWS_VIDEO_HINWEIS}${eintrag.titel ? `: ${eintrag.titel}` : ''} – im Reiter ${NEWS_REITER_NAME} ansehen`}"), 'der Hinweis ist als Ganzes ein Knopf');
+  assert.ok(hinweis.includes('{NEWS_VIDEO_HINWEIS}</span>') && hinweis.includes("{eintrag.titel || 'Jetzt ansehen'}"));
+  assert.equal(/<img\b|<video\b|\.url\b|poster|NewsBilder|NewsVideoAnzeige/.test(hinweis), false);
+  // der Banner-Baustein: Hinweis über dem Banner, beide nur wenn vorhanden – ohne Video bleibt der Aufbau wie bisher
+  const banner = app.slice(app.indexOf('function NewsBanner('), app.indexOf('function NewsKarte(')).replace(/\s+/g, ' ');
+  assert.ok(banner.includes('</div> {video && <NewsVideoHinweis eintrag={video} oeffnen={videoOeffnen} />} {eintrag && ( <button type="button" onClick={oeffnen}'));
+  assert.equal((app.match(/<NewsVideoHinweis /g) || []).length, 1);
+  assert.equal(/<video\b|NewsVideoAnzeige/.test(banner), false, 'auf der Startseite steht nie das Video selbst');
+  // Tipp auf den Hinweis: Reiter „News“ bei diesem Eintrag
+  assert.match(app, /const newsVideoOeffnen = \(\) => \{\s*newsZielRef\.current = newsVideoEintrag \? newsVideoEintrag\.id : '';\s*newsOeffnen\(\);\s*\};/);
+  // die Mitarbeiter-Ansicht kennt weder News noch Video
+  const mitarbeiter = app.slice(app.indexOf('const maTabFuerZiel'), app.indexOf('const maTabFuerZiel') + 400);
+  assert.equal(/video/i.test(mitarbeiter), false);
+});
+
+test('Service Worker: Videos und Teilabrufe laufen nie über den Worker – auch nicht von fremden Adressen', () => {
+  assert.match(sw, /if \(req\.destination === 'video' \|\| req\.destination === 'audio' \|\| req\.headers\.has\('range'\)\) \{\s*return;\s*\}/);
+  // steht vor jeder Antwort des Workers
+  assert.ok(sw.indexOf("req.destination === 'video'") > 0 && sw.indexOf("req.destination === 'video'") < sw.indexOf('event.respondWith('));
+  // die bisherigen Ausnahmen bleiben
+  assert.ok(sw.includes("if (url.pathname.startsWith('/api/') || url.hostname.includes('n8n') || url.searchParams.has('vc') || url.pathname.endsWith('.mp4')) {"));
+  assert.ok(sw.includes("const CACHE = 'wunschlos-v3';"), 'kein neuer Cache-Name – die gespeicherte App-Hülle bleibt');
 });

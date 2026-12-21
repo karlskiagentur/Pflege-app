@@ -13,6 +13,11 @@
 //   - Kein Bild wird abgeschnitten oder verzerrt: Jedes Bild bekommt die volle Breite der Karte, die Höhe folgt dem
 //     Bild (NEWS_BILD_KLASSEN). Ein Querformat wird flach, ein Hochformat entsprechend höher.
 //   - Roter Punkt am Reiter, solange ein Eintrag noch nicht angesehen wurde (gemerkt auf dem Gerät, nur Schlüssel).
+//   - Infovideo (Wunsch Karl, 21.12.2026): Ein Eintrag kann ein Video haben. Es steht nur im Reiter „News“ – als
+//     Standbild mit großem Abspielknopf; geladen und abgespielt wird erst nach dem Antippen (kein automatischer Start,
+//     das schont das Datenvolumen der Klienten). Auf der Startseite steht für einen Eintrag mit Video nur ein kleiner
+//     Hinweis „Neues Infovideo“ (startVideo), nie ein großer Banner: Der Banner zeigt den neuesten Eintrag ohne Video
+//     (startBanner). Der Hinweis verschwindet auf dem Gerät, sobald das Video dort einmal gestartet wurde.
 
 export interface NewsBild {
   id: string;
@@ -20,14 +25,20 @@ export interface NewsBild {
   breite: number;   // 0 = unbekannt (dann bestimmt das geladene Bild die Höhe)
   hoehe: number;
 }
+export interface NewsVideo {
+  id: string;                  // Datei-ID von Airtable: „dieses Video“ (für „schon gestartet“ auf dem Gerät)
+  url: string;
+  poster: NewsBild | null;     // Standbild; null = keines (dunkle Fläche mit Abspielknopf)
+}
 export interface NewsEintrag {
   id: string;
-  key: string;                 // Eintrag + Bilder: ein neues Bild gilt wieder als neu
+  key: string;                 // Eintrag + Bilder (+ Video): ein neues Bild oder Video gilt wieder als neu
   titel: string;
   text: string;
   telefon: string;             // nur Ziffern, vorn höchstens „+“; '' = kein Knopf
   bilder: NewsBild[];          // Bilder für den Reiter (größere Fassung), von oben nach unten
   bilderStart: NewsBild[];     // Bilder für die Startseite (eigene, sonst die des Reiters in kleinerer Fassung)
+  video: NewsVideo | null;     // Infovideo für den Reiter (lädt erst beim Antippen)
 }
 export interface NewsAbsatz {
   text: string;
@@ -47,10 +58,25 @@ export const NEWS_BILD_KLASSEN = 'block w-full h-auto bg-[#F9F7F4]';
 // wie bisher ohne Rundung (die Karte rundet oben).
 export const NEWS_STEG_HOEHE = 16;
 export const NEWS_STEG_KLASSEN = 'block h-4 bg-[#efe9e0]';
+/** Rundung des i-ten von n Blättern einer Karte (0 = oberstes): allein keine; am Steg die zugewandten Ecken. */
+export const eckenKlassen = (i: number, n: number): string =>
+  (n < 2 ? '' : i === 0 ? 'rounded-b-3xl' : i === n - 1 ? 'rounded-t-3xl' : 'rounded-3xl');
 /** Klassen des i-ten von n Bildern (0 = oberstes): allein wie bisher; am Steg die zugewandten Ecken gerundet. */
 export const bildKlassen = (i: number, n: number): string =>
-  (n < 2 ? NEWS_BILD_KLASSEN : `${NEWS_BILD_KLASSEN} ${i === 0 ? 'rounded-b-3xl' : i === n - 1 ? 'rounded-t-3xl' : 'rounded-3xl'}`);
+  (n < 2 ? NEWS_BILD_KLASSEN : `${NEWS_BILD_KLASSEN} ${eckenKlassen(i, n)}`);
 export const newsGesehenSchluessel = (klientId: string): string => `wl_pat_news_gesehen_${klientId}`;
+
+// --- Infovideo ---
+export const NEWS_VIDEO_HINWEIS = 'Neues Infovideo';
+// Das Video füllt die Breite der Karte, wird aber nie höher als 70 % des Bildschirms: Ein Hochformat-Video (9:16)
+// passt so samt Bedienleiste auf den Bildschirm; die Ränder links und rechts sind dann schwarz (nie beschnitten).
+export const NEWS_VIDEO_KLASSEN = 'block w-full h-auto max-h-[70vh] bg-black';
+/** Auf dem Gerät gemerkt: Videos, die dort schon einmal gestartet wurden (nur Datei-IDs). */
+export const videoGesehenSchluessel = (klientId: string): string => `wl_pat_news_video_gesehen_${klientId}`;
+/** Auf dem Gerät gemerkt: Für dieses Video ging von hier schon eine Fehlermeldung raus. */
+export const videoFehlerSchluessel = (videoId: string): string => `wl_news_video_fehler_${videoId}`;
+/** Anker der Karte im Reiter – der Hinweis der Startseite springt dorthin. */
+export const newsKartenId = (eintragId: string): string => `news-${eintragId}`;
 
 const istObjekt = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const zeichen = (v: unknown, hoechstens: number): string => (typeof v === 'string' ? v.slice(0, hoechstens) : '');
@@ -79,6 +105,14 @@ export function newsBilder(roh: unknown): NewsBild[] {
   return bilder;
 }
 
+/** Video aus der Antwort des Servers; null, wenn keine brauchbare Web-Adresse dabei ist. */
+export function newsVideo(roh: unknown): NewsVideo | null {
+  if (!istObjekt(roh)) return null;
+  const url = typeof roh.url === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test(roh.url) ? roh.url : '';
+  if (!url) return null;
+  return { id: zeichen(roh.id, 100) || url, url, poster: newsBild(roh.poster) };
+}
+
 /**
  * Antwort des Servers -> sichere Liste. Wirft nie: Unbekannte Formen, doppelte und leere Einträge entfallen
  * (eine unerwartete Antwort darf die App nicht zum Absturz bringen).
@@ -93,9 +127,10 @@ export function newsListe(roh: unknown): NewsEintrag[] {
     const text = zeichen(x.text, 4000).replace(/\r\n?/g, '\n').trim();
     const bilder = newsBilder(x.bilder);
     const bilderStart = newsBilder(x.bilderStart);
-    if (!titel && !text && !bilder.length && !bilderStart.length) continue;
+    const video = newsVideo(x.video);
+    if (!titel && !text && !bilder.length && !bilderStart.length && !video) continue;
     ids.add(x.id);
-    liste.push({ id: x.id, key: typeof x.key === 'string' && x.key ? x.key : x.id, titel, text, telefon: telefon(x.telefon), bilder, bilderStart });
+    liste.push({ id: x.id, key: typeof x.key === 'string' && x.key ? x.key : x.id, titel, text, telefon: telefon(x.telefon), bilder, bilderStart, video });
   }
   return liste;
 }
@@ -143,4 +178,48 @@ export function neueNews(liste: NewsEintrag[], gesehen: string[] | null): string
 /** Breite und Höhe für das <img> (reserviert den Platz, bevor das Bild geladen ist); unbekannt = keine Angabe. */
 export function bildMasse(b: NewsBild): { width?: number; height?: number } {
   return b.breite > 0 && b.hoehe > 0 ? { width: b.breite, height: b.hoehe } : {};
+}
+
+// --- Infovideo: Regeln der Startseite und des Abspielens ---
+
+/**
+ * Startseite, Banner: der neueste Eintrag OHNE Video (ein Eintrag mit Video bekommt dort nur den kleinen Hinweis).
+ * Ohne Videos ist das wie bisher der neueste Eintrag.
+ */
+export function startBanner(liste: NewsEintrag[]): NewsEintrag | null {
+  return (liste || []).find((n) => !n.video) || null;
+}
+
+/**
+ * Startseite, Hinweis „Neues Infovideo“: der neueste Eintrag mit einem Video, das auf diesem Gerät noch nicht
+ * gestartet wurde; null = kein Hinweis.
+ */
+export function startVideo(liste: NewsEintrag[], gestartet: string[] | null): NewsEintrag | null {
+  const bekannt = new Set(Array.isArray(gestartet) ? gestartet : []);
+  return (liste || []).find((n) => !!n.video && !bekannt.has(n.video.id)) || null;
+}
+
+/**
+ * Breite und Höhe für das <video>: die des Standbilds (reserviert den Platz im richtigen Seitenverhältnis), sobald
+ * das Video seine eigenen Maße gemeldet hat, diese. Unbekannt = keine Angabe (die App nimmt dann 16:9 an).
+ */
+export function videoMasse(v: NewsVideo, geladen?: { breite: number; hoehe: number } | null): { width?: number; height?: number } {
+  if (geladen && geladen.breite > 0 && geladen.hoehe > 0) return { width: Math.round(geladen.breite), height: Math.round(geladen.hoehe) };
+  return v.poster ? bildMasse(v.poster) : {};
+}
+
+/**
+ * Soll ein endgültig gescheitertes Abspielen an den Betreiber gemeldet werden?
+ * Nur wenn die Daten unmittelbar davor frisch geladen wurden (das Netz steht also, die Adresse ist neu) und der
+ * Player ein Problem mit der Datei nennt: 3 = lässt sich nicht dekodieren, 4 = Quelle nicht abspielbar. Ein Funkloch
+ * (2 = Netzwerk, oder das Auffrischen scheiterte) meldet sich nicht – sonst füllten Funklöcher das Alarm-Postfach.
+ */
+export function videoFehlerMelden(code: number, frischGeladen: boolean, online: boolean): boolean {
+  return frischGeladen && online && (code === 3 || code === 4);
+}
+
+/** Frische Adresse desselben Videos aus einer neu geladenen Liste; '' = dieses Video gibt es dort nicht mehr. */
+export function videoAdresse(liste: NewsEintrag[] | null, videoId: string): string {
+  for (const n of liste || []) if (n.video && n.video.id === videoId) return n.video.url;
+  return '';
 }

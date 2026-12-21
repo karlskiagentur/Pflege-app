@@ -13,6 +13,14 @@
 //     „Bild 2“ leer sind. Ein Tipp auf den Banner öffnet den Reiter.
 //   - Bilder werden nie beschnitten: An die App geht das Original oder eine von Airtable verkleinerte Fassung mit
 //     demselben Seitenverhältnis (bildAus). Die App zeigt jedes Bild ganz und unverzerrt (src/news.ts, src/App.tsx).
+//   - Infovideo (Wunsch Karl, 21.12.2026): Spalte „Video“ – eine MP4-Datei, dazu optional ein Standbild in derselben
+//     Zelle. Im Reiter steht das Standbild mit einem Abspielknopf; das Video lädt erst beim Antippen und kommt wie die
+//     Bilder direkt vom Datei-Server von Airtable. Auf der Startseite steht dazu nur ein kleiner Hinweis „Neues
+//     Infovideo“ (src/news.ts). Anderes als MP4 oder mehr als VIDEO_HOECHSTENS_BYTES geht nicht an die App – der
+//     Eintrag erscheint dann ohne Video und der Betreiber bekommt eine Meldung (videoAus, videoMelden).
+//   - Vercel-Preview (VERCEL_ENV=preview): Dort stehen zusätzlich die Einträge mit Status „Entwurf“, im Titel
+//     gekennzeichnet – so lässt sich ein neuer Eintrag (z. B. ein Video auf dem iPhone) prüfen, bevor ihn ein Klient
+//     sieht. Die Live-App zeigt Entwürfe nie.
 //   - Kein Push, keine Automation, kein Schreibzugriff: Diese Datei liest nur.
 //   - Eine Änderung im Büro steht spätestens nach einer Minute in der App (NEWS_MERKEN_MS).
 //
@@ -35,8 +43,21 @@ export const NEWS_FELD = Object.freeze({
   text: 'fldwDce4lape1Fnl7',        // „Text“
   telefon: 'fld0LWgUwGmO41JrD',     // „Telefon“ (optional -> Knopf „Anrufen“)
   bis: 'fldrsZypCnVmZwaww',         // „Anzeigen bis“ (optional, letzter Tag)
+  video: 'fldrztYuKWII5oLPb',       // „Video“ (optional: MP4, dazu ein Standbild in derselben Zelle)
 });
 export const NEWS_STATUS_AN = 'Anzeigen';
+export const NEWS_STATUS_ENTWURF = 'Entwurf';
+export const NEWS_ENTWURF_VORSATZ = '[Entwurf] '; // steht in der Vercel-Preview vor dem Titel eines Entwurfs
+// Ein Video geht nur als MP4 an die App (H.264 spielt jedes Handy ab; MOV/HEVC direkt vom iPhone nicht) und nur bis
+// zu dieser Größe: Die App-Fassung eines Kurzvideos hat wenige Megabyte – alles darüber ist ein Rohvideo, das den
+// Klienten unnötig Datenvolumen kostet.
+export const VIDEO_HOECHSTENS_BYTES = 25 * 1024 * 1024;
+export const VIDEO_GRUND = Object.freeze({
+  keinMp4: 'kein MP4 (z. B. MOV direkt vom iPhone)',
+  zuGross: 'größer als 25 MB',
+});
+// Läuft diese Funktion in einer Vercel-Preview? (Dort sind auch Entwürfe sichtbar – siehe oben.)
+export const istVorschau = () => process.env.VERCEL_ENV === 'preview';
 export const NEWS_HOECHSTENS = 10;        // so viele laufende Einträge gehen höchstens an die App
 export const NEWS_ABFRAGE_HOECHSTENS = 50; // eine Seite = ein Airtable-Aufruf
 export const NEWS_BILDER_JE_ORT = 2;      // Bilder je Ort (Reiter / Startseite): zwei Spalten, direkt untereinander
@@ -65,6 +86,7 @@ const mass = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math
 // Nur Web-Adressen (Airtable liefert https). Alles andere wird nie zu einem Bild.
 const adresseOk = (u) => typeof u === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test(u) && u.length <= 4000;
 const IST_BILD = /^image\//i;
+const IST_MP4 = /^video\/mp4$/i;
 // Diese Formate zeigt jedes Handy, auf dem die App läuft; andere (z. B. HEIC vom iPhone, TIFF, AVIF) gehen nur über
 // die Vorschau von Airtable an die App – ein Bild, das auf manchen Geräten leer bliebe, wird gar nicht erst geschickt.
 const WEB_BILD = /^image\/(jpe?g|pjpeg|png|gif|webp)$/i;
@@ -159,6 +181,52 @@ export function ortBilder(erste, zweite, zielbreite) {
   return [a[0] || null, b[0] || a[1] || null].filter(Boolean);
 }
 
+// Vorschaubild, das Airtable zu einer Datei erzeugt hat (z. B. zu einem Video): { id, url, breite, hoehe } oder null.
+function vorschauAus(a) {
+  const vorschau = a && a.thumbnails && typeof a.thumbnails === 'object' ? a.thumbnails : {};
+  for (const name of ['large', 'full']) {
+    const v = vorschau[name];
+    if (!v || typeof v !== 'object' || !adresseOk(v.url)) continue;
+    const b = mass(v.width);
+    const h = mass(v.height);
+    return { id: `${String(a.id || '')}:${name}`, url: v.url, breite: b && h ? b : 0, hoehe: b && h ? h : 0 };
+  }
+  return null;
+}
+
+/**
+ * Das Video eines Eintrags aus der Spalte „Video“: { video, grund }.
+ * video = { id, url, poster } oder null; poster = { id, url, breite, hoehe } oder null.
+ *   - Video ist die erste MP4-Datei der Zelle, die höchstens VIDEO_HOECHSTENS_BYTES groß ist.
+ *   - Standbild (poster) ist die erste Bilddatei derselben Zelle; fehlt sie, das Vorschaubild von Airtable zum Video
+ *     (wenn es eines gibt); sonst keines – die App zeigt dann eine dunkle Fläche mit Abspielknopf.
+ * grund ist nur gesetzt, wenn etwas in der Zelle liegt, aber kein Video an die App geht (VIDEO_GRUND) – für die
+ * Meldung an den Betreiber. Eine leere Zelle ist kein Fehler.
+ */
+export function videoAus(anhaenge) {
+  const liste = (Array.isArray(anhaenge) ? anhaenge : []).filter((a) => a && typeof a === 'object');
+  let datei = null;
+  let zuGross = false;
+  for (const a of liste) {
+    if (!IST_MP4.test(String(a.type || '')) || !adresseOk(a.url)) continue;
+    if (typeof a.size === 'number' && a.size > VIDEO_HOECHSTENS_BYTES) { zuGross = true; continue; }
+    datei = a;
+    break;
+  }
+  if (!datei) {
+    // Nur Bilder in der Zelle (ein Standbild ohne Video) zählen wie jede andere Datei: Es fehlt das MP4.
+    return { video: null, grund: liste.length === 0 ? '' : zuGross ? VIDEO_GRUND.zuGross : VIDEO_GRUND.keinMp4 };
+  }
+  let poster = null;
+  for (const a of liste) {
+    if (a === datei) continue;
+    poster = fassungAus(a, BILD_BREITE_REITER);
+    if (poster) break;
+  }
+  if (!poster) poster = vorschauAus(datei);
+  return { video: { id: String(datei.id || ''), url: datei.url, poster }, grund: '' };
+}
+
 /**
  * Telefonnummer für den Knopf „Anrufen“: nur Ziffern, vorn höchstens ein „+“. '' = kein Knopf.
  * Erlaubt sind die üblichen Schreibweisen („07000 12 34 56“, „+49 (0) 7000 / 12-34“, „Tel.: …“). Steht sonst noch
@@ -179,18 +247,25 @@ export function telefonNummer(roh) {
  * records: Antwort von Airtable mit Feld-IDs als Schlüssel; heute: 'JJJJ-MM-TT' (Berlin).
  * bilder = Bilder des Reiters, bilderStart = Bilder der Startseite (je höchstens NEWS_BILDER_JE_ORT, von oben nach
  * unten). Ist ein Ort ohne eigene Bilder, bekommt er die des anderen Orts – in der für ihn passenden Fassung.
- * key = Eintrag + eigene Bilder: Ein neues Bild gilt in der App wieder als neu (roter Punkt), eine Textkorrektur nicht.
+ * key = Eintrag + eigene Bilder (+ Video): Ein neues Bild oder Video gilt in der App wieder als neu (roter Punkt),
+ * eine Textkorrektur nicht. Ohne Video bleibt der Schlüssel wie bisher – sonst gälten alle laufenden Einträge
+ * mit dem Einspielen dieser Fassung noch einmal als neu.
+ * video = { id, url, poster } oder null (videoAus).
+ * Optionen: mitEntwurf = auch Status „Entwurf“ (nur Vercel-Preview; Titel mit NEWS_ENTWURF_VORSATZ);
+ * hinweise = Liste, in die Einträge mit unbrauchbarer Video-Zelle eingetragen werden ({ id, grund }).
  */
-export function newsFuerApp(records, heute) {
+export function newsFuerApp(records, heute, { mitEntwurf = false, hinweise = null } = {}) {
   const F = NEWS_FELD;
   const liste = [];
   for (const r of Array.isArray(records) ? records : []) {
     const f = r && r.fields && typeof r.fields === 'object' ? r.fields : null;
     if (!f || typeof r.id !== 'string' || !r.id) continue;
-    if (text(f[F.status]).trim() !== NEWS_STATUS_AN) continue;
+    const status = text(f[F.status]).trim();
+    const entwurf = mitEntwurf && status === NEWS_STATUS_ENTWURF;
+    if (status !== NEWS_STATUS_AN && !entwurf) continue;
     const bis = text(f[F.bis]).trim().slice(0, 10);
     if (TAG.test(bis) && TAG.test(String(heute)) && bis < heute) continue; // „Anzeigen bis“ ist der letzte Tag
-    const titel = text(f[F.titel]).replace(/\s+/g, ' ').trim().slice(0, TITEL_HOECHSTENS);
+    const titel = `${entwurf ? NEWS_ENTWURF_VORSATZ : ''}${text(f[F.titel]).replace(/\s+/g, ' ').trim()}`.trim().slice(0, TITEL_HOECHSTENS);
     const inhalt = text(f[F.text]).replace(/\r\n?/g, '\n').trim().slice(0, TEXT_HOECHSTENS);
     const eigeneReiter = ortBilder(f[F.bild], f[F.bild2], BILD_BREITE_REITER);
     const eigeneStart = ortBilder(f[F.bildStart], f[F.bildStart2], BILD_BREITE_START);
@@ -198,18 +273,21 @@ export function newsFuerApp(records, heute) {
     // Reiters in der kleineren Fassung (spart Daten beim App-Start).
     const bilder = eigeneReiter.length ? eigeneReiter : ortBilder(f[F.bildStart], f[F.bildStart2], BILD_BREITE_REITER);
     const bilderStart = eigeneStart.length ? eigeneStart : ortBilder(f[F.bild], f[F.bild2], BILD_BREITE_START);
-    if (!titel && !inhalt && !bilder.length && !bilderStart.length) continue; // leere Zeile
+    const { video, grund } = videoAus(f[F.video]);
+    if (grund && Array.isArray(hinweise)) hinweise.push({ id: r.id, grund });
+    if (!titel && !inhalt && !bilder.length && !bilderStart.length && !video) continue; // leere Zeile
     const ids = (b) => b.map((x) => x.id).join(',');
     liste.push({
       erstellt: typeof r.createdTime === 'string' ? r.createdTime : '',
       eintrag: {
         id: r.id,
-        key: `${r.id}|${ids(eigeneReiter)}|${ids(eigeneStart)}`,
+        key: `${r.id}|${ids(eigeneReiter)}|${ids(eigeneStart)}${video ? `|${video.id}` : ''}`,
         titel,
         text: inhalt,
         telefon: telefonNummer(f[F.telefon]),
         bilder,
         bilderStart,
+        video,
       },
     });
   }
@@ -218,14 +296,17 @@ export function newsFuerApp(records, heute) {
 }
 
 /**
- * Abfrage-Teil. Normalfall: nur laufende Einträge (Formel über die Feld-ID), nur die neun Spalten, eine Seite.
+ * Abfrage-Teil. Normalfall: nur laufende Einträge (Formel über die Feld-ID), nur die zehn Spalten, eine Seite.
  * schlicht=true: ohne Formel und ohne Spaltenliste – für den Fall, dass Airtable die Abfrage ablehnt (siehe newsLaden).
+ * mitEntwurf=true (nur Vercel-Preview): zusätzlich die Einträge mit Status „Entwurf“.
  * Die Antwort hat immer Feld-IDs als Schlüssel.
  */
-export function newsAbfrage(schlicht = false) {
+export function newsAbfrage(schlicht = false, mitEntwurf = false) {
   if (schlicht) return 'returnFieldsByFieldId=true';
+  const laeuft = `{${NEWS_FELD.status}} = '${NEWS_STATUS_AN}'`;
+  const formel = mitEntwurf ? `OR(${laeuft}, {${NEWS_FELD.status}} = '${NEWS_STATUS_ENTWURF}')` : laeuft;
   return [
-    `filterByFormula=${encodeURIComponent(`{${NEWS_FELD.status}} = '${NEWS_STATUS_AN}'`)}`,
+    `filterByFormula=${encodeURIComponent(formel)}`,
     `maxRecords=${NEWS_ABFRAGE_HOECHSTENS}`,
     ...Object.values(NEWS_FELD).map((id) => `fields%5B%5D=${id}`),
     'returnFieldsByFieldId=true',
@@ -238,10 +319,21 @@ export function newsAbfrage(schlicht = false) {
  * Spalte entfällt. Der Betreiber bekommt dazu eine Meldung je Funktionsinstanz.
  */
 let schlichtGemeldet = false;
-export async function newsLaden(heute = heuteBerlin()) {
+// Video-Zelle unbrauchbar: je Eintrag und Grund höchstens eine Meldung je Stunde und Funktionsinstanz.
+const videoGemeldet = new Map(); // „Eintrag|Grund“ -> Zeitpunkt
+function videoMelden(hinweise, jetzt) {
+  for (const h of hinweise) {
+    const schluessel = `${h.id}|${h.grund}`;
+    const zuletzt = videoGemeldet.get(schluessel) || 0;
+    if (zuletzt && jetzt - zuletzt < NEWS_ALARM_ABSTAND_MS) continue;
+    videoGemeldet.set(schluessel, jetzt);
+    reportError('api/app-data', `News: Das Video im Eintrag ${h.id} wird in der App nicht angezeigt – ${h.grund}. Bitte die App-Fassung (MP4, höchstens 25 MB) in die Spalte „Video“ legen; der Eintrag steht bis dahin ohne Video in der App.`, { eintrag: h.id });
+  }
+}
+export async function newsLaden(heute = heuteBerlin(), { mitEntwurf = istVorschau(), jetzt = Date.now } = {}) {
   let records;
   try {
-    records = await fetchAll(NEWS_TABELLE, newsAbfrage());
+    records = await fetchAll(NEWS_TABELLE, newsAbfrage(false, mitEntwurf));
   } catch (e) {
     if (!e || e.status !== 422) throw e;
     records = await fetchAll(NEWS_TABELLE, newsAbfrage(true));
@@ -250,7 +342,10 @@ export async function newsLaden(heute = heuteBerlin()) {
       reportError('api/app-data', 'News: Airtable lehnt die Abfrage ab (Spalte gelöscht?) – ohne Filter und Spaltenliste gelesen. Bitte die Tabelle „News“ prüfen.', { status: 422 });
     }
   }
-  return newsFuerApp(records, heute);
+  const hinweise = [];
+  const liste = newsFuerApp(records, heute, { mitEntwurf, hinweise });
+  videoMelden(hinweise, jetzt());
+  return liste;
 }
 
 // Alarm höchstens einmal je Stunde und Funktionsinstanz: Ein Dauerfehler (z. B. Tabelle gelöscht) träfe sonst jeden
@@ -289,4 +384,4 @@ export async function newsSicher({ laden = newsLaden, jetzt = Date.now } = {}) {
   return unterwegs;
 }
 // Nur für Tests und den Prüfstand: Merker zurücksetzen (auch die gemerkte Liste).
-export function newsMerkerZuruecksetzen() { letzterAlarm = 0; schlichtGemeldet = false; gemerkt = null; unterwegs = null; }
+export function newsMerkerZuruecksetzen() { letzterAlarm = 0; schlichtGemeldet = false; gemerkt = null; unterwegs = null; videoGemeldet.clear(); }

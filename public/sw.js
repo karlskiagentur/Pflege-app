@@ -38,6 +38,12 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') || url.hostname.includes('n8n') || url.searchParams.has('vc') || url.pathname.endsWith('.mp4')) {
     return; // Standard-Netzwerkverhalten, nicht cachen
   }
+  // Dasselbe für jedes Video und jeden Teilabruf, egal von welcher Adresse: Die News-Videos kommen vom Datei-Server
+  // von Airtable – deren Adressen enden nicht auf .mp4. Erkannt am Ziel der Anfrage (<video>/<audio>) oder am
+  // Range-Kopf; der Browser lädt dann direkt, ohne Umweg über diesen Service Worker.
+  if (req.destination === 'video' || req.destination === 'audio' || req.headers.has('range')) {
+    return;
+  }
 
   // Seiten-Navigationen: erst Netz, bei Offline die App-Shell.
   if (req.mode === 'navigate') {
