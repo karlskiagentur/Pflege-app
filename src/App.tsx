@@ -37,6 +37,9 @@ import { statusKarte } from './leistungsgruppe';
 import {
   newsListe, startBilder, reiterBilder, bildAlt, bildKlassen, telLink, absaetze, startAbsaetze, neueNews, bildMasse, newsGesehenSchluessel,
   NEWS_REITER, NEWS_REITER_NAME, NEWS_ABSCHNITT, NEWS_STEG_KLASSEN, type NewsEintrag, type NewsBild, type NewsAbsatz,
+  // Infovideo im Reiter „News“ + kleiner Hinweis auf der Startseite
+  startBanner, startVideo, videoMasse, videoFehlerMelden, videoAdresse, eckenKlassen, newsKartenId, videoGesehenSchluessel, videoFehlerSchluessel,
+  NEWS_VIDEO_HINWEIS, NEWS_VIDEO_KLASSEN, type NewsVideo,
 } from './news';
 
 // Tipp auf einen Push öffnet die App mit /?ziel=… (public/sw.js): beim Start einmal lesen.
@@ -585,9 +588,205 @@ function NewsSteg() {
 
 // Die Bilder eines Eintrags, von oben nach unten, zwischen zweien der Steg; was nicht lädt, wird ausgelassen (das
 // nächste rückt nach oben – das oberste Bild hat nie einen Steg über sich, ein einzelnes Bild keine Rundung).
-function NewsBilder({ bilder, alt, fehler }: { bilder: NewsBild[]; alt: string; fehler: NewsBildFehler }) {
+// versatz = Blätter, die in derselben Karte schon über den Bildern stehen (1 = ein Video): Dann bekommt auch das
+// erste Bild einen Steg über sich und die zugewandten Ecken sind gerundet.
+function NewsBilder({ bilder, alt, fehler, versatz = 0 }: { bilder: NewsBild[]; alt: string; fehler: NewsBildFehler; versatz?: number }) {
   const sichtbar = bilder.filter((b) => !fehler.fehlt[b.url]);
-  return <>{sichtbar.map((b, i) => <React.Fragment key={b.url}>{i > 0 && <NewsSteg />}<NewsBildAnzeige bild={b} alt={bildAlt(alt, i)} fehler={fehler} klassen={bildKlassen(i, sichtbar.length)} /></React.Fragment>)}</>;
+  return <>{sichtbar.map((b, i) => <React.Fragment key={b.url}>{i + versatz > 0 && <NewsSteg />}<NewsBildAnzeige bild={b} alt={bildAlt(alt, i)} fehler={fehler} klassen={bildKlassen(i + versatz, sichtbar.length + versatz)} /></React.Fragment>)}</>;
+}
+
+// --- INFOVIDEO IM REITER „NEWS“ (Wunsch Karl, 21.12.2026) ---
+// Das Video steht als Standbild mit großem Abspielknopf in der Karte. Geladen wird erst nach dem Antippen
+// (preload="none", kein automatischer Start): Wer das Video nicht ansieht, verbraucht dafür kein Datenvolumen.
+// Die Datei kommt wie die Bilder direkt vom Datei-Server von Airtable; dessen Adressen gelten rund 2 Stunden.
+// Scheitert das Abspielen, holt die App einmal frische Daten (neue Adresse) und versucht es an derselben Stelle
+// erneut – erst wenn auch das scheitert, steht ein ruhiger Hinweis in der Karte (und der Betreiber bekommt eine
+// Meldung, wenn es an der Datei liegt: videoFehlerMelden). Solange das Video läuft, bleibt seine Adresse stehen
+// (eine neue Adresse würde das Abspielen zurücksetzen).
+// Die Adresse steht in einem <source type="video/mp4">, nicht im src des Videos: Der Datei-Server von Airtable liefert
+// hochgeladene Originaldateien ohne Videotyp („binary/octet-stream“, gemessen am 21.12.2026; Teilabrufe/206 kann er).
+// Mit der Typangabe weiß das Handy – vor allem das iPhone – trotzdem, was es abspielen soll. Folge: Eine geänderte
+// Adresse wirkt erst nach load() (quelleGeladenRef), und ein Fehlschlag beim Laden meldet sich am <source> ohne
+// Fehlercode – er zählt als 4 (Quelle nicht abspielbar).
+type NewsVideoDienste = {
+  gestartet: (videoId: string) => void;               // läuft: Der Hinweis der Startseite entfällt auf diesem Gerät
+  auffrischen: () => Promise<NewsEintrag[] | null>;   // frische News (neue Adressen); null = gerade nicht erreichbar
+};
+type NewsVideoZustand = 'bereit' | 'laedt' | 'laeuft' | 'fehler';
+// Es läuft immer nur ein News-Video: Startet ein zweites, hält das erste an.
+let laufendesNewsVideo: HTMLVideoElement | null = null;
+
+function NewsVideoAnzeige({ video, titel, eintragId, dienste, ecken }: { video: NewsVideo; titel: string; eintragId: string; dienste: NewsVideoDienste; ecken: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const kastenRef = useRef<HTMLDivElement>(null);
+  // bereit = Standbild mit Abspielknopf · laedt = angetippt, noch kein Bild · laeuft · fehler = geht gerade nicht
+  const [zustand, setZustand] = useState<NewsVideoZustand>('bereit');
+  const [quelle, setQuelle] = useState(video.url);
+  const [geladen, setGeladen] = useState<{ breite: number; hoehe: number } | null>(null);
+  const [ladeAuftrag, setLadeAuftrag] = useState(0);
+  const gewolltRef = useRef(false);       // der Klient hat „Abspielen“ getippt und wartet auf das Video
+  const aufgefrischtRef = useRef(false);  // nach diesem Tipp wurde die Adresse schon einmal neu geholt
+  const frischRef = useRef(false);        // … und die frischen Daten kamen an (das Netz steht also)
+  const positionRef = useRef(0);          // Stelle, an der es nach dem Auffrischen weitergeht
+  const quelleGeladenRef = useRef(video.url); // Adresse, mit der das Video-Element gerade arbeitet
+  const versuchRef = useRef(0);           // Nummer des laufenden Abspielversuchs
+  const behandeltRef = useRef(0);         // für diesen Versuch ist ein Fehlschlag schon behandelt
+  const lebtRef = useRef(true);
+  const diensteRef = useRef(dienste);
+  diensteRef.current = dienste;
+
+  useEffect(() => {
+    lebtRef.current = true;
+    const v = ref.current;
+    // App in den Hintergrund: anhalten (sonst liefe der Ton weiter).
+    const beimVerlassen = () => { if (document.visibilityState === 'hidden' && ref.current) ref.current.pause(); };
+    document.addEventListener('visibilitychange', beimVerlassen);
+    return () => {
+      lebtRef.current = false;
+      document.removeEventListener('visibilitychange', beimVerlassen);
+      if (laufendesNewsVideo === v) laufendesNewsVideo = null;
+    };
+  }, []);
+  // Jede frische Antwort des Servers bringt eine neue Adresse: nur übernehmen, solange nichts lädt oder läuft.
+  useEffect(() => {
+    if (zustand === 'bereit' || zustand === 'fehler') setQuelle(video.url);
+  }, [video.url, zustand]);
+  // Geänderte Adresse am <source>: Das Video-Element bemerkt sie erst mit load().
+  useEffect(() => {
+    const v = ref.current;
+    if (!v || quelleGeladenRef.current === quelle) return;
+    quelleGeladenRef.current = quelle;
+    try { v.load(); } catch (_) { /* dann meldet der nächste Tipp den Fehler */ }
+  }, [quelle]);
+
+  const abspielen = () => {
+    const v = ref.current;
+    if (!v) return;
+    gewolltRef.current = true;
+    versuchRef.current += 1;
+    setZustand('laedt');
+    // Nach einem Fehlschlag neu ansetzen: Ein Player im Fehlerzustand lädt von sich aus nichts mehr und meldet
+    // auch keinen weiteren Fehler – der Tipp bliebe ohne jede Wirkung.
+    if (v.error || v.networkState === 3) { try { v.load(); } catch (_) { /* dann meldet play() den Fehler */ } } // 3 = keine Quelle (Laden gescheitert)
+    let p: Promise<void> | undefined;
+    try { p = v.play(); } catch (_) { p = undefined; }
+    // NotAllowedError: Das Gerät verlangt einen neuen Tipp (z. B. nach dem Auffrischen der Adresse) – dann steht
+    // wieder der Abspielknopf da. AbortError: play() wurde durch Neuladen oder Pause abgelöst – kein Fehler. Alles
+    // andere (z. B. NotSupportedError) ist ein Fehlschlag wie das error-Ereignis des Videos; beiFehler behandelt
+    // jeden Versuch nur einmal, auch wenn beide Wege ihn melden.
+    if (p && typeof p.catch === 'function') {
+      p.catch((e: any) => {
+        if (!lebtRef.current || !e || e.name === 'AbortError') return;
+        if (e.name === 'NotAllowedError') { gewolltRef.current = false; setZustand('bereit'); return; }
+        beiFehler();
+      });
+    }
+  };
+  // Tipp des Klienten (Abspielknopf oder „Erneut versuchen“): von vorn zählen. Danach das Video ganz ins Bild holen –
+  // über die Fußleiste (scroll-mb-32), sonst lägen Bedienleiste und Untertitel dahinter. Steht es schon ganz im
+  // Bild, bewegt sich nichts.
+  const starten = () => {
+    aufgefrischtRef.current = false; frischRef.current = false; positionRef.current = 0;
+    abspielen();
+    try { if (kastenRef.current) kastenRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) { /* ältere Browser: bleibt, wo es ist */ }
+  };
+  // Nach dem Auffrischen: mit der (vielleicht neuen) Adresse laden und weiterspielen.
+  useEffect(() => {
+    if (!ladeAuftrag) return;
+    const v = ref.current;
+    if (!v || !gewolltRef.current) return;
+    v.load();
+    abspielen();
+  }, [ladeAuftrag]);
+
+  const beiFehler = async () => {
+    const v = ref.current;
+    if (!v || !gewolltRef.current) return;
+    // Fehlercode des Players; scheitert schon das Laden der Quelle, gibt es keinen (networkState 3) – das zählt als 4.
+    const code = (v.error && v.error.code) || (v.networkState === 3 ? 4 : 0);
+    if (code === 1) return; // abgebrochen (z. B. Reiterwechsel) – kein Fehler
+    if (behandeltRef.current === versuchRef.current) return; // dieser Versuch ist schon behandelt
+    behandeltRef.current = versuchRef.current;
+    const meldung = String((v.error && v.error.message) || '').slice(0, 200);
+    if (!aufgefrischtRef.current) {
+      // Erster Fehlschlag: meist ist die Adresse abgelaufen – frische Daten holen und an derselben Stelle weiter.
+      aufgefrischtRef.current = true;
+      positionRef.current = v.currentTime || 0;
+      const liste = await diensteRef.current.auffrischen();
+      if (!lebtRef.current || !gewolltRef.current) return;
+      frischRef.current = !!liste;
+      const neu = videoAdresse(liste, video.id);
+      if (neu) setQuelle(neu);
+      setLadeAuftrag((n) => n + 1);
+      return;
+    }
+    // Zweiter Fehlschlag: Hinweis in der Karte. Gemeldet wird nur, wenn es an der Datei liegt – und je Gerät und
+    // Video ein einziges Mal (der Server drosselt zusätzlich).
+    gewolltRef.current = false;
+    setZustand('fehler');
+    if (videoFehlerMelden(code, frischRef.current, navigator.onLine !== false) && !ladeJson<boolean>(videoFehlerSchluessel(video.id), false)) {
+      speichereJson(videoFehlerSchluessel(video.id), true);
+      reportClientError('news-video', `News-Video lässt sich nicht abspielen (Fehler ${code})`, { eintrag: eintragId, video: video.id, meldung });
+    }
+  };
+  const beimSpielen = () => {
+    const v = ref.current;
+    if (laufendesNewsVideo && laufendesNewsVideo !== v) laufendesNewsVideo.pause();
+    laufendesNewsVideo = v;
+    setZustand('laeuft');
+    diensteRef.current.gestartet(video.id);
+  };
+  const beiMetadaten = () => {
+    const v = ref.current;
+    if (!v) return;
+    if (v.videoWidth > 0 && v.videoHeight > 0) setGeladen((g) => (g && g.breite === v.videoWidth && g.hoehe === v.videoHeight ? g : { breite: v.videoWidth, hoehe: v.videoHeight }));
+    if (positionRef.current > 0) {
+      try { v.currentTime = positionRef.current; } catch (_) { /* Stelle nicht anspringbar: von vorn */ }
+      positionRef.current = 0;
+    }
+  };
+  // Zu Ende: wieder der große Abspielknopf (ein Tipp spielt von vorn).
+  const beimEnde = () => { gewolltRef.current = false; setZustand('bereit'); };
+
+  const masse = videoMasse(video, geladen);
+  const massBekannt = !!(masse.width && masse.height);
+  return (
+    <div ref={kastenRef} className={`relative bg-black overflow-hidden scroll-mt-4 scroll-mb-32${ecken ? ` ${ecken}` : ''}`} data-news-video={zustand}>
+      <video ref={ref} poster={video.poster ? video.poster.url : undefined} {...masse}
+        preload="none" playsInline controls={zustand === 'laedt' || zustand === 'laeuft'}
+        className={`${NEWS_VIDEO_KLASSEN}${massBekannt ? '' : ' aspect-video'}`}
+        aria-label={titel ? `Video: ${titel}` : 'Video'}
+        onPlaying={beimSpielen} onLoadedMetadata={beiMetadaten} onEnded={beimEnde} onError={beiFehler}>
+        <source src={quelle} type="video/mp4" onError={beiFehler} />
+      </video>
+      {zustand === 'bereit' && (
+        <button type="button" onClick={starten} aria-label={`Video abspielen${titel ? `: ${titel}` : ''}`} className="absolute inset-0 w-full h-full flex items-center justify-center bg-black/10 active:bg-black/25 transition-colors">
+          <span className="w-20 h-20 rounded-full bg-white/95 text-[#b5a48b] shadow-2xl flex items-center justify-center"><Play size={36} fill="currentColor" strokeWidth={0} className="ml-1" /></span>
+        </button>
+      )}
+      {zustand === 'fehler' && (
+        <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/80 px-6 text-center">
+          <p className="text-white text-sm font-bold leading-snug">Das Video lässt sich gerade nicht abspielen. Bitte später noch einmal versuchen.</p>
+          <button type="button" onClick={starten} className="bg-white text-[#3A3A3A] px-5 py-3 rounded-2xl font-black uppercase text-xs tracking-wide active:scale-95 transition-all">Erneut versuchen</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Startseite: kleiner Hinweis auf ein neues Infovideo – ein Tipp öffnet den Reiter „News“ bei diesem Eintrag.
+// Bewusst klein (Wunsch Karl): kein Bild, kein Video auf der Startseite – dort wird dafür nichts geladen.
+function NewsVideoHinweis({ eintrag, oeffnen }: { eintrag: NewsEintrag; oeffnen: () => void }) {
+  return (
+    <button type="button" onClick={oeffnen} aria-label={`${NEWS_VIDEO_HINWEIS}${eintrag.titel ? `: ${eintrag.titel}` : ''} – im Reiter ${NEWS_REITER_NAME} ansehen`} className="w-full flex items-center gap-4 text-left bg-white rounded-3xl p-4 shadow-sm border border-gray-100 active:opacity-80 transition-opacity">
+      <span className="w-12 h-12 rounded-full bg-[#b5a48b] text-white flex items-center justify-center shrink-0"><Play size={20} fill="currentColor" strokeWidth={0} className="ml-0.5" /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[10px] font-black uppercase tracking-widest text-[#b5a48b]">{NEWS_VIDEO_HINWEIS}</span>
+        <span className="block font-black text-base leading-tight text-[#3A3A3A] line-clamp-2 [overflow-wrap:anywhere]">{eintrag.titel || 'Jetzt ansehen'}</span>
+      </span>
+      <ChevronRight size={20} className="text-gray-300 shrink-0" />
+    </button>
+  );
 }
 
 // Text unter dem Bild: Absätze normal, Zeilen mit „*“ klein als Fußnote. kurz = Startseite (höchstens vier Zeilen
@@ -602,14 +801,17 @@ function NewsAbsaetze({ teile, kurz = false }: { teile: NewsAbsatz[]; kurz?: boo
   );
 }
 
-// Startseite: der neueste Eintrag als Banner (Bilder untereinander mit Steg, dann der Text). Ein Tipp öffnet den
-// Reiter „News“, in dem alles steht.
-function NewsBanner({ eintrag, fehler, oeffnen }: { eintrag: NewsEintrag; fehler: NewsBildFehler; oeffnen: () => void }) {
+// Startseite: der neueste Eintrag ohne Video als Banner (Bilder untereinander mit Steg, dann der Text). Ein Tipp
+// öffnet den Reiter „News“, in dem alles steht. Darüber – nur wenn es ein noch nicht gestartetes Infovideo gibt –
+// der kleine Hinweis darauf (video). Ohne Videos sieht der Abschnitt aus wie bisher.
+function NewsBanner({ eintrag, video, fehler, oeffnen, videoOeffnen }: { eintrag: NewsEintrag | null; video: NewsEintrag | null; fehler: NewsBildFehler; oeffnen: () => void; videoOeffnen: () => void }) {
   return (
     <section className="space-y-4">
       <div className="flex justify-between items-center border-l-4 border-[#dccfbc] pl-4">
         <h3 className="font-black text-lg uppercase tracking-widest text-[10px] text-gray-400">{NEWS_ABSCHNITT}</h3>
       </div>
+      {video && <NewsVideoHinweis eintrag={video} oeffnen={videoOeffnen} />}
+      {eintrag && (
       <button type="button" onClick={oeffnen} aria-label={`${eintrag.titel || NEWS_ABSCHNITT} – im Reiter ${NEWS_REITER_NAME} ansehen`} className="block w-full text-left bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden active:opacity-80 transition-opacity">
         <NewsBilder bilder={startBilder(eintrag)} alt="" fehler={fehler} />
         <span className="block px-5 pt-4 pb-5">
@@ -618,17 +820,21 @@ function NewsBanner({ eintrag, fehler, oeffnen }: { eintrag: NewsEintrag; fehler
           <span className="mt-3 flex items-center justify-end gap-1 text-[10px] font-black uppercase tracking-widest text-[#b5a48b]">Mehr unter {NEWS_REITER_NAME} <ChevronRight size={12} strokeWidth={3} /></span>
         </span>
       </button>
+      )}
     </section>
   );
 }
 
-// Reiter „News“: ein Eintrag – Bilder in voller Breite untereinander mit Steg, Titel, ganzer Text, mit Telefonnummer
-// der Knopf „Anrufen“.
-function NewsKarte({ eintrag, fehler }: { eintrag: NewsEintrag; fehler: NewsBildFehler }) {
+// Reiter „News“: ein Eintrag – zuoberst das Infovideo (wenn es eines gibt), dann die Bilder in voller Breite
+// untereinander mit Steg, Titel, ganzer Text, mit Telefonnummer der Knopf „Anrufen“.
+function NewsKarte({ eintrag, fehler, videoDienste }: { eintrag: NewsEintrag; fehler: NewsBildFehler; videoDienste: NewsVideoDienste }) {
   const anruf = telLink(eintrag);
+  const bilder = reiterBilder(eintrag);
+  const sichtbareBilder = bilder.filter((b) => !fehler.fehlt[b.url]).length;
   return (
-    <article className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
-      <NewsBilder bilder={reiterBilder(eintrag)} alt={eintrag.titel} fehler={fehler} />
+    <article id={newsKartenId(eintrag.id)} className="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
+      {eintrag.video && <NewsVideoAnzeige key={eintrag.video.id} video={eintrag.video} titel={eintrag.titel} eintragId={eintrag.id} dienste={videoDienste} ecken={eckenKlassen(0, 1 + sichtbareBilder)} />}
+      <NewsBilder bilder={bilder} alt={eintrag.titel} fehler={fehler} versatz={eintrag.video ? 1 : 0} />
       {(eintrag.titel || eintrag.text || anruf) && (
         <div className="px-5 pt-4 pb-5">
           {eintrag.titel && <h3 className="font-black text-lg leading-tight text-[#3A3A3A] [overflow-wrap:anywhere]">{eintrag.titel}</h3>}
@@ -721,6 +927,16 @@ export default function App() {
     return Array.isArray(g) ? g : null;
   });
   const [newsBildFehlt, setNewsBildFehlt] = useState<Record<string, true>>({});
+  // Infovideos: auf dem Gerät gemerkt, welche schon gestartet wurden (nur Datei-IDs) – für sie entfällt der Hinweis
+  // der Startseite. Dazu der letzte Stand der News für das Auffrischen einer abgelaufenen Video-Adresse.
+  const [videoGesehen, setVideoGesehen] = useState<string[] | null>(() => {
+    const id = localStorage.getItem('active_patient_id');
+    const g = id ? ladeJson<any>(videoGesehenSchluessel(id), null) : null;
+    return Array.isArray(g) ? g : null;
+  });
+  const patNewsRef = useRef<NewsEintrag[]>([]);
+  const newsStandRef = useRef<number>(0);
+  const newsZielRef = useRef<string>('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   
@@ -947,7 +1163,10 @@ export default function App() {
             // News (kommen mit den Mitteilungen; nur wenn mitgeliefert - sonst Stand behalten).
             // Frische Liste = frische Bild-Adressen: Bilder, die vorhin nicht luden (Funkloch), bekommen einen neuen Versuch.
             if (Array.isArray(json.data.news)) {
-                setPatNews(newsListe(json.data.news));
+                const liste = newsListe(json.data.news);
+                patNewsRef.current = liste;
+                newsStandRef.current = Date.now();
+                setPatNews(liste);
                 setNewsBildFehlt((p) => (Object.keys(p).length ? {} : p));
             }
 
@@ -1774,7 +1993,11 @@ export default function App() {
     patMitteilungenStandRef.current = 0;
     const n = patientId ? ladeJson<any>(newsGesehenSchluessel(patientId), null) : null;
     setNewsGesehen(Array.isArray(n) ? n : null);
+    const v = patientId ? ladeJson<any>(videoGesehenSchluessel(patientId), null) : null;
+    setVideoGesehen(Array.isArray(v) ? v : null);
     setPatNews([]);
+    patNewsRef.current = [];
+    newsStandRef.current = 0;
     setNewsBildFehlt({});
   }, [patientId]);
   // Reiter „News“ geöffnet: alle Einträge gelten als angesehen (der rote Punkt am Reiter verschwindet).
@@ -1790,14 +2013,46 @@ export default function App() {
   useEffect(() => {
     if (activeTab === NEWS_REITER && patNews.length === 0) setActiveTab('dashboard');
   }, [activeTab, patNews]);
-  // Reiter „News“ öffnet immer von oben – ob über den Banner der Startseite oder über die Fußleiste.
+  // Reiter „News“ öffnet immer von oben – ob über den Banner der Startseite oder über die Fußleiste. Ausnahme: Der
+  // Hinweis „Neues Infovideo“ springt zur Karte mit dem Video (meist ist das ohnehin die oberste).
   useEffect(() => {
-    if (activeTab === NEWS_REITER) window.scrollTo(0, 0);
+    if (activeTab !== NEWS_REITER) return;
+    const ziel = newsZielRef.current;
+    newsZielRef.current = '';
+    const karte = ziel ? document.getElementById(newsKartenId(ziel)) : null;
+    if (karte && karte.previousElementSibling && karte.previousElementSibling.tagName === 'ARTICLE') karte.scrollIntoView({ block: 'start' });
+    else window.scrollTo(0, 0);
   }, [activeTab]);
   // Tipp auf den Banner der Startseite: Reiter „News“ öffnen; Daten auffrischen wie bei jedem Reiterwechsel.
   const newsOeffnen = () => {
     setActiveTab(NEWS_REITER);
     if (Date.now() - lastFetchTimeRef.current > 45000) fetchData(true);
+  };
+  // Startseite: Banner = neuester Eintrag ohne Video; Hinweis = neuestes Infovideo, das hier noch nicht lief.
+  const newsBannerEintrag = startBanner(patNews);
+  const newsVideoEintrag = startVideo(patNews, videoGesehen);
+  // Tipp auf den Hinweis „Neues Infovideo“: Reiter „News“ bei diesem Eintrag öffnen.
+  const newsVideoOeffnen = () => {
+    newsZielRef.current = newsVideoEintrag ? newsVideoEintrag.id : '';
+    newsOeffnen();
+  };
+  const newsVideoDienste: NewsVideoDienste = {
+    // Das Video läuft: auf dem Gerät merken (der Hinweis der Startseite entfällt, im Reiter bleibt das Video).
+    gestartet: (videoId) => {
+      if (!videoId || (videoGesehen || []).includes(videoId)) return;
+      const stand = gesehenErgaenzen(videoGesehen, [videoId]);
+      setVideoGesehen(stand);
+      if (patientId) speichereJson(videoGesehenSchluessel(patientId), stand);
+    },
+    // Frische News holen (neue Datei-Adressen von Airtable) – still, ohne Ladeanzeige und ohne Fehlermeldung.
+    // Eine laufende Abfrage wird abgewartet (höchstens 10 s). null = keine frischen News bekommen.
+    auffrischen: async () => {
+      for (let i = 0; i < 40 && isFetchingRef.current; i++) await new Promise((r) => setTimeout(r, 250));
+      const vorher = newsStandRef.current;
+      patMitteilungenErzwingenRef.current = true; // News kommen nur zusammen mit den Mitteilungen
+      try { await fetchDataRef.current(true, true, true); } catch (_) { /* fetchData meldet selbst */ }
+      return newsStandRef.current > vorher ? patNewsRef.current : null;
+    },
   };
   // Ein News-Bild lädt nicht (Funkloch, oder die Bild-Adresse von Airtable ist nach rund 2 Stunden abgelaufen): Die
   // Karte bleibt ohne Bild stehen. Mit den nächsten frischen Daten – nach mehr als 10 Minuten bei jedem Reiterwechsel
@@ -3169,9 +3424,10 @@ export default function App() {
             </div>
         </section>
 
-        {/* NEWS: neuester Eintrag als Banner - Tipp öffnet den Reiter „News“ (nur wenn ein Eintrag läuft) */}
-        {patNews.length > 0 && (
-            <NewsBanner eintrag={patNews[0]} fehler={newsBildFehler} oeffnen={newsOeffnen} />
+        {/* NEWS: neuester Eintrag ohne Video als Banner, darüber ggf. der kleine Hinweis „Neues Infovideo“ - ein Tipp
+            öffnet den Reiter „News“ (nur wenn ein Eintrag läuft) */}
+        {(newsBannerEintrag || newsVideoEintrag) && (
+            <NewsBanner eintrag={newsBannerEintrag} video={newsVideoEintrag} fehler={newsBildFehler} oeffnen={newsOeffnen} videoOeffnen={newsVideoOeffnen} />
         )}
 
         <section className="space-y-6">
@@ -3241,7 +3497,7 @@ export default function App() {
             <h2 className="text-3xl font-black">{NEWS_REITER_NAME}</h2>
             <p className="text-xs text-gray-400 mt-2 px-6">Aktuelles und Angebote für Sie.</p>
         </div>
-        {patNews.map((n) => <NewsKarte key={n.id} eintrag={n} fehler={newsBildFehler} />)}
+        {patNews.map((n) => <NewsKarte key={n.id} eintrag={n} fehler={newsBildFehler} videoDienste={newsVideoDienste} />)}
     </div>
   );
 

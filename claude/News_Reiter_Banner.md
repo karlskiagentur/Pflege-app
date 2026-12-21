@@ -87,9 +87,51 @@ Eine Änderung steht spätestens nach einer Minute in der App – beim nächsten
 | Airtable überlastet (429) | Dieses Laden ohne News, keine Meldung – beim nächsten Laden wieder. |
 | Ein Bild lädt nicht (Funkloch, Adresse abgelaufen, Datei defekt) | Dieses Bild fehlt, das andere rückt nach oben; Titel, Text und Knopf bleiben. Keine Meldung, kein Nachladen – ein Funkloch auf vielen Geräten darf weder Abfragen noch Alarm-Mails auslösen. |
 | Unerwartete Daten (leere Zeile, falscher Typ, überlanger Text) | Werden übergangen oder gekürzt; die App stürzt nicht ab. |
+| Das Video lässt sich nicht abspielen (Adresse abgelaufen, Funkloch, Datei defekt) | Ein Versuch mit frischen Adressen; danach ein ruhiger Hinweis mit „Erneut versuchen" in der Karte. Titel und Text bleiben. Meldung nur bei einem Problem mit der Datei, gedrosselt (siehe „Infovideo"). |
+| In der Spalte „Video" liegt kein MP4 oder eine Datei über 25 MB | Der Eintrag steht ohne Video in der App; der Betreiber bekommt eine Meldung. |
+
+## Infovideo (seit 21.12.2026)
+Wunsch Karl: Kurzvideos in den News – das Video im Reiter „News", auf der Startseite nur ein kleiner Verweis.
+
+- **Büro:** Spalte „Video" (`fldrztYuKWII5oLPb`, Anhang). Hinein kommt die App-Fassung des Videos (MP4 mit H.264,
+  höchstens 25 MB) und – in dieselbe Zelle – ein Standbild (JPG/PNG). Am besten eine eigene Zeile je Video. Ohne
+  Standbild nimmt die App das Vorschaubild von Airtable zum Video (falls vorhanden), sonst eine dunkle Fläche.
+- **App-Fassung erzeugen** (MOV/HEVC vom iPhone spielt nicht jedes Android-Handy ab; Rohvideos sind zu groß):
+  `ffmpeg -i roh.mov -c:v libx264 -preset slow -crf 22 -profile:v high -pix_fmt yuv420p -g 50 -c:a aac -b:a 96k
+  -movflags +faststart -map_metadata -1 app.mp4` (größer als 720 × 1280: zusätzlich `-vf scale=720:-2`); Standbild:
+  `ffmpeg -ss 1.5 -i roh.mov -frames:v 1 -q:v 3 standbild.jpg`. `+faststart` lässt das Video sofort anlaufen.
+- **Reiter „News":** zuoberst in der Karte das Standbild mit großem Abspielknopf. Geladen wird erst nach dem Antippen
+  (`preload="none"`, kein Autoplay) – wer das Video nicht ansieht, verbraucht dafür kein Datenvolumen. Es läuft mit Ton
+  in der Karte, höchstens 70 % des Bildschirms hoch, nie beschnitten; nach dem Tipp rückt es ganz ins Bild über die
+  Fußleiste. Immer nur ein Video zur selben Zeit; im Hintergrund hält es an.
+- **Startseite:** für einen Eintrag mit Video nur der kleine Hinweis „Neues Infovideo" mit dem Titel (kein Bild, kein
+  Abruf); ein Tipp öffnet den Reiter bei diesem Eintrag. Der große Banner zeigt den neuesten Eintrag **ohne** Video. Der
+  Hinweis verschwindet auf dem Gerät, sobald das Video dort einmal gestartet wurde (gemerkt wird nur die Datei-ID; eine
+  Abmeldung leert das wie alles Gemerkte).
+- **Typangabe:** Der Datei-Server von Airtable liefert hochgeladene Originaldateien ohne Videotyp
+  (`binary/octet-stream`; Teilabrufe/206 kann er – gemessen am 21.12.2026). Die Adresse steht deshalb in einem
+  `<source type="video/mp4">`: So weiß das Handy, vor allem das iPhone, was es abspielen soll.
+- **Adressen von Airtable gelten rund 2 Stunden.** Scheitert das Abspielen, holt die App einmal frische Startdaten
+  (neue Adresse) und spielt an derselben Stelle weiter. Erst wenn auch das scheitert, steht ein ruhiger Hinweis mit
+  „Erneut versuchen" in der Karte. Gemeldet wird das nur, wenn es an der Datei liegt (Fehler 3/4 bei stehendem Netz),
+  einmal je Gerät und Video; `/api/report-error` drosselt die Quelle `frontend/news-video` auf eine Mail je Stunde und
+  Funktionsinstanz. Ein Funkloch meldet sich nicht.
+- **Server (`api/_news.js`, `videoAus`):** an die App gehen nur Datei-ID, Adresse und Standbild. Anderes als MP4 oder
+  mehr als 25 MB: Der Eintrag steht ohne Video in der App, der Betreiber bekommt eine Meldung (je Eintrag und Grund
+  höchstens einmal je Stunde und Instanz). Der Schlüssel eines Eintrags ohne Video bleibt unverändert.
+- **Service Worker:** Videos und Teilabrufe (Range) laufen nie über `sw.js` – iPhones brauchen Teilabrufe direkt vom
+  Datei-Server (dessen Adressen enden nicht auf `.mp4`).
+- **Vor der Freigabe prüfen:** In der Vercel-Preview (`VERCEL_ENV=preview`) stehen zusätzlich die Einträge mit Status
+  „Entwurf", im Titel mit „[Entwurf]" gekennzeichnet. So lässt sich ein Video auf dem eigenen Handy ansehen, bevor es
+  ein Klient sieht. Live sind Entwürfe nie sichtbar.
+- **Verbrauch:** kein zusätzlicher Airtable-Aufruf (die Spalte kommt mit derselben Abfrage); kein Datenverkehr über
+  Vercel (das Handy lädt direkt bei Airtable); Speicher: Anhang in Airtable.
 
 ## Tests
 
 `tests/news.test.mjs`: Regeln des Servers, Bildauswahl und die Plätze der zwei Bilder je Ort, Telefonnummern, Abfrage
 und Ersatzweg, Merkliste, Einbau in `/api/app-data` (ein Aufruf mehr, nie gleichzeitig mit den Mitteilungen), Regeln
 und Einbau in der App.
+Infovideo: Auswahl von Video und Standbild, Format und Größe, Schlüssel, Meldungen und ihre Drosselung, Entwürfe in
+der Vercel-Preview, Regeln der Startseite (Banner/Hinweis), Einbau des Videos (lädt erst beim Antippen, zweiter Versuch
+mit frischer Adresse, Meldung einmal je Gerät). `tests/sw.test.mjs`: Videos und Teilabrufe laufen nie über den Worker.
