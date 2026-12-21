@@ -17,7 +17,8 @@
 //     Standbild mit großem Abspielknopf; geladen und abgespielt wird erst nach dem Antippen (kein automatischer Start,
 //     das schont das Datenvolumen der Klienten). Auf der Startseite steht für einen Eintrag mit Video nur ein kleiner
 //     Hinweis „Neues Infovideo“ (startVideo), nie ein großer Banner: Der Banner zeigt den neuesten Eintrag ohne Video
-//     (startBanner). Der Hinweis verschwindet auf dem Gerät, sobald das Video dort einmal gestartet wurde.
+//     (startBanner). Der Hinweis bleibt stehen, solange der Eintrag läuft – auch wenn das Video auf dem Gerät schon
+//     angesehen wurde (Vorgabe Karl, 21.12.2026 abends: „dauerhaft, bis der Chef etwas anderes will“).
 
 export interface NewsBild {
   id: string;
@@ -26,7 +27,7 @@ export interface NewsBild {
   hoehe: number;
 }
 export interface NewsVideo {
-  id: string;                  // Datei-ID von Airtable: „dieses Video“ (für „schon gestartet“ auf dem Gerät)
+  id: string;                  // Datei-ID von Airtable: „dieses Video“ (z. B. für „schon gemeldet“ auf dem Gerät)
   url: string;
   poster: NewsBild | null;     // Standbild; null = keines (dunkle Fläche mit Abspielknopf)
 }
@@ -71,8 +72,6 @@ export const NEWS_VIDEO_HINWEIS = 'Neues Infovideo';
 // Das Video füllt die Breite der Karte, wird aber nie höher als 70 % des Bildschirms: Ein Hochformat-Video (9:16)
 // passt so samt Bedienleiste auf den Bildschirm; die Ränder links und rechts sind dann schwarz (nie beschnitten).
 export const NEWS_VIDEO_KLASSEN = 'block w-full h-auto max-h-[70vh] bg-black';
-/** Auf dem Gerät gemerkt: Videos, die dort schon einmal gestartet wurden (nur Datei-IDs). */
-export const videoGesehenSchluessel = (klientId: string): string => `wl_pat_news_video_gesehen_${klientId}`;
 /** Auf dem Gerät gemerkt: Für dieses Video ging von hier schon eine Fehlermeldung raus. */
 export const videoFehlerSchluessel = (videoId: string): string => `wl_news_video_fehler_${videoId}`;
 /** Anker der Karte im Reiter – der Hinweis der Startseite springt dorthin. */
@@ -191,12 +190,13 @@ export function startBanner(liste: NewsEintrag[]): NewsEintrag | null {
 }
 
 /**
- * Startseite, Hinweis „Neues Infovideo“: der neueste Eintrag mit einem Video, das auf diesem Gerät noch nicht
- * gestartet wurde; null = kein Hinweis.
+ * Startseite, Hinweis „Neues Infovideo“: der neueste Eintrag mit Video; null = kein Hinweis. Der Hinweis bleibt
+ * stehen, solange der Eintrag läuft – auch wenn das Video auf dem Gerät schon angesehen wurde (Vorgabe Karl,
+ * 21.12.2026 abends: „dauerhaft, bis der Chef etwas anderes will“). Weg ist er erst, wenn das Büro den Eintrag
+ * beendet oder das Video aus der Zeile nimmt. Auf dem Gerät wird dafür nichts gemerkt.
  */
-export function startVideo(liste: NewsEintrag[], gestartet: string[] | null): NewsEintrag | null {
-  const bekannt = new Set(Array.isArray(gestartet) ? gestartet : []);
-  return (liste || []).find((n) => !!n.video && !bekannt.has(n.video.id)) || null;
+export function startVideo(liste: NewsEintrag[]): NewsEintrag | null {
+  return (liste || []).find((n) => !!n.video) || null;
 }
 
 /**
