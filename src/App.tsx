@@ -38,7 +38,7 @@ import {
   newsListe, startBilder, reiterBilder, bildAlt, bildKlassen, telLink, absaetze, startAbsaetze, neueNews, bildMasse, newsGesehenSchluessel,
   NEWS_REITER, NEWS_REITER_NAME, NEWS_ABSCHNITT, NEWS_STEG_KLASSEN, type NewsEintrag, type NewsBild, type NewsAbsatz,
   // Infovideo im Reiter „News“ + kleiner Hinweis auf der Startseite
-  startBanner, startVideo, videoMasse, videoFehlerMelden, videoAdresse, eckenKlassen, newsKartenId, videoGesehenSchluessel, videoFehlerSchluessel,
+  startBanner, startVideo, videoMasse, videoFehlerMelden, videoAdresse, eckenKlassen, newsKartenId, videoFehlerSchluessel,
   NEWS_VIDEO_HINWEIS, NEWS_VIDEO_KLASSEN, type NewsVideo,
 } from './news';
 
@@ -609,7 +609,6 @@ function NewsBilder({ bilder, alt, fehler, versatz = 0 }: { bilder: NewsBild[]; 
 // Adresse wirkt erst nach load() (quelleGeladenRef), und ein Fehlschlag beim Laden meldet sich am <source> ohne
 // Fehlercode – er zählt als 4 (Quelle nicht abspielbar).
 type NewsVideoDienste = {
-  gestartet: (videoId: string) => void;               // läuft: Der Hinweis der Startseite entfällt auf diesem Gerät
   auffrischen: () => Promise<NewsEintrag[] | null>;   // frische News (neue Adressen); null = gerade nicht erreichbar
 };
 type NewsVideoZustand = 'bereit' | 'laedt' | 'laeuft' | 'fehler';
@@ -734,7 +733,6 @@ function NewsVideoAnzeige({ video, titel, eintragId, dienste, ecken }: { video: 
     if (laufendesNewsVideo && laufendesNewsVideo !== v) laufendesNewsVideo.pause();
     laufendesNewsVideo = v;
     setZustand('laeuft');
-    diensteRef.current.gestartet(video.id);
   };
   const beiMetadaten = () => {
     const v = ref.current;
@@ -776,6 +774,7 @@ function NewsVideoAnzeige({ video, titel, eintragId, dienste, ecken }: { video: 
 
 // Startseite: kleiner Hinweis auf ein neues Infovideo – ein Tipp öffnet den Reiter „News“ bei diesem Eintrag.
 // Bewusst klein (Wunsch Karl): kein Bild, kein Video auf der Startseite – dort wird dafür nichts geladen.
+// Er bleibt stehen, solange der Eintrag läuft – auch nach dem Ansehen (Vorgabe Karl, 21.12.2026 abends).
 function NewsVideoHinweis({ eintrag, oeffnen }: { eintrag: NewsEintrag; oeffnen: () => void }) {
   return (
     <button type="button" onClick={oeffnen} aria-label={`${NEWS_VIDEO_HINWEIS}${eintrag.titel ? `: ${eintrag.titel}` : ''} – im Reiter ${NEWS_REITER_NAME} ansehen`} className="w-full flex items-center gap-4 text-left bg-white rounded-3xl p-4 shadow-sm border border-gray-100 active:opacity-80 transition-opacity">
@@ -802,8 +801,8 @@ function NewsAbsaetze({ teile, kurz = false }: { teile: NewsAbsatz[]; kurz?: boo
 }
 
 // Startseite: der neueste Eintrag ohne Video als Banner (Bilder untereinander mit Steg, dann der Text). Ein Tipp
-// öffnet den Reiter „News“, in dem alles steht. Darüber – nur wenn es ein noch nicht gestartetes Infovideo gibt –
-// der kleine Hinweis darauf (video). Ohne Videos sieht der Abschnitt aus wie bisher.
+// öffnet den Reiter „News“, in dem alles steht. Darüber – solange ein Eintrag mit Video läuft – der kleine Hinweis
+// darauf (video). Ohne Videos sieht der Abschnitt aus wie bisher.
 function NewsBanner({ eintrag, video, fehler, oeffnen, videoOeffnen }: { eintrag: NewsEintrag | null; video: NewsEintrag | null; fehler: NewsBildFehler; oeffnen: () => void; videoOeffnen: () => void }) {
   return (
     <section className="space-y-4">
@@ -927,13 +926,7 @@ export default function App() {
     return Array.isArray(g) ? g : null;
   });
   const [newsBildFehlt, setNewsBildFehlt] = useState<Record<string, true>>({});
-  // Infovideos: auf dem Gerät gemerkt, welche schon gestartet wurden (nur Datei-IDs) – für sie entfällt der Hinweis
-  // der Startseite. Dazu der letzte Stand der News für das Auffrischen einer abgelaufenen Video-Adresse.
-  const [videoGesehen, setVideoGesehen] = useState<string[] | null>(() => {
-    const id = localStorage.getItem('active_patient_id');
-    const g = id ? ladeJson<any>(videoGesehenSchluessel(id), null) : null;
-    return Array.isArray(g) ? g : null;
-  });
+  // Infovideos: der letzte Stand der News für das Auffrischen einer abgelaufenen Video-Adresse.
   const patNewsRef = useRef<NewsEintrag[]>([]);
   const newsStandRef = useRef<number>(0);
   const newsZielRef = useRef<string>('');
@@ -1993,8 +1986,6 @@ export default function App() {
     patMitteilungenStandRef.current = 0;
     const n = patientId ? ladeJson<any>(newsGesehenSchluessel(patientId), null) : null;
     setNewsGesehen(Array.isArray(n) ? n : null);
-    const v = patientId ? ladeJson<any>(videoGesehenSchluessel(patientId), null) : null;
-    setVideoGesehen(Array.isArray(v) ? v : null);
     setPatNews([]);
     patNewsRef.current = [];
     newsStandRef.current = 0;
@@ -2028,22 +2019,15 @@ export default function App() {
     setActiveTab(NEWS_REITER);
     if (Date.now() - lastFetchTimeRef.current > 45000) fetchData(true);
   };
-  // Startseite: Banner = neuester Eintrag ohne Video; Hinweis = neuestes Infovideo, das hier noch nicht lief.
+  // Startseite: Banner = neuester Eintrag ohne Video; Hinweis = neuestes Infovideo – er bleibt, solange es läuft.
   const newsBannerEintrag = startBanner(patNews);
-  const newsVideoEintrag = startVideo(patNews, videoGesehen);
+  const newsVideoEintrag = startVideo(patNews);
   // Tipp auf den Hinweis „Neues Infovideo“: Reiter „News“ bei diesem Eintrag öffnen.
   const newsVideoOeffnen = () => {
     newsZielRef.current = newsVideoEintrag ? newsVideoEintrag.id : '';
     newsOeffnen();
   };
   const newsVideoDienste: NewsVideoDienste = {
-    // Das Video läuft: auf dem Gerät merken (der Hinweis der Startseite entfällt, im Reiter bleibt das Video).
-    gestartet: (videoId) => {
-      if (!videoId || (videoGesehen || []).includes(videoId)) return;
-      const stand = gesehenErgaenzen(videoGesehen, [videoId]);
-      setVideoGesehen(stand);
-      if (patientId) speichereJson(videoGesehenSchluessel(patientId), stand);
-    },
     // Frische News holen (neue Datei-Adressen von Airtable) – still, ohne Ladeanzeige und ohne Fehlermeldung.
     // Eine laufende Abfrage wird abgewartet (höchstens 10 s). null = keine frischen News bekommen.
     auffrischen: async () => {

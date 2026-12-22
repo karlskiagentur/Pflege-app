@@ -106,8 +106,10 @@ Wunsch Karl: Kurzvideos in den News – das Video im Reiter „News", auf der St
   Fußleiste. Immer nur ein Video zur selben Zeit; im Hintergrund hält es an.
 - **Startseite:** für einen Eintrag mit Video nur der kleine Hinweis „Neues Infovideo" mit dem Titel (kein Bild, kein
   Abruf); ein Tipp öffnet den Reiter bei diesem Eintrag. Der große Banner zeigt den neuesten Eintrag **ohne** Video. Der
-  Hinweis verschwindet auf dem Gerät, sobald das Video dort einmal gestartet wurde (gemerkt wird nur die Datei-ID; eine
-  Abmeldung leert das wie alles Gemerkte).
+  Hinweis **bleibt stehen, solange der Eintrag läuft** – auch nachdem das Video angesehen wurde (Vorgabe Karl,
+  21.12.2026 abends: „dauerhaft, bis der Chef etwas anderes will"; am ersten Abend verschwand er nach dem ersten
+  Abspielen). Gibt es mehrere Einträge mit Video, gilt er dem neuesten. Weg ist er, sobald das Büro den Eintrag auf
+  „Beendet" stellt oder das Video aus der Zeile nimmt. Auf dem Gerät wird dafür nichts gemerkt.
 - **Typangabe:** Der Datei-Server von Airtable liefert hochgeladene Originaldateien ohne Videotyp
   (`binary/octet-stream`; Teilabrufe/206 kann er – gemessen am 21.12.2026). Die Adresse steht deshalb in einem
   `<source type="video/mp4">`: So weiß das Handy, vor allem das iPhone, was es abspielen soll.

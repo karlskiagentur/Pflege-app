@@ -898,7 +898,7 @@ test('Einbau: Reiter „News“ ganz rechts und nur, solange ein Eintrag läuft;
   // Banner = neuester Eintrag ohne Video (ohne Videos: der neueste Eintrag, wie bisher); darüber ggf. der Video-Hinweis
   assert.match(start, /\{\(newsBannerEintrag \|\| newsVideoEintrag\) && \(\s*<NewsBanner eintrag=\{newsBannerEintrag\} video=\{newsVideoEintrag\} fehler=\{newsBildFehler\} oeffnen=\{newsOeffnen\} videoOeffnen=\{newsVideoOeffnen\} \/>\s*\)\}/);
   assert.match(app, /const newsBannerEintrag = startBanner\(patNews\);/);
-  assert.match(app, /const newsVideoEintrag = startVideo\(patNews, videoGesehen\);/);
+  assert.match(app, /const newsVideoEintrag = startVideo\(patNews\);/);
   // Tipp auf den Banner: Reiter öffnen und Daten auffrischen wie bei jedem Reiterwechsel (dieselbe Regel wie in der Fußleiste)
   assert.match(app, /const newsOeffnen = \(\) => \{\s*setActiveTab\(NEWS_REITER\);\s*if \(Date\.now\(\) - lastFetchTimeRef\.current > 45000\) fetchData\(true\);\s*\};/);
   assert.ok(app.includes('onClick={() => { setActiveTab(t.id); if (Date.now() - lastFetchTimeRef.current > 45000) fetchData(true); }}'), 'Fußleiste unverändert');
@@ -1170,35 +1170,37 @@ test('App: Video aus der Antwort des Servers – nur mit Web-Adresse; ein Eintra
   assert.deepEqual(N.newsListe([alt]), [E()]);
 });
 
-test('App, Startseite: Banner = neuester Eintrag ohne Video; Hinweis = neuestes Video, das auf dem Gerät noch nicht lief', () => {
+test('App, Startseite: Banner = neuester Eintrag ohne Video; Hinweis = neuestes Video – er bleibt, solange der Eintrag läuft', () => {
   const flyer1 = E({ id: 'recNewsStart00001', key: 'k1' });
   const flyer2 = E({ id: 'recNewsStart00002', key: 'k2', titel: 'Älteres Angebot' });
   const film1 = E_FILM({ id: 'recNewsStart00003', key: 'k3', video: { id: 'attFilmApp0000011', url: 'https://bilder.example.invalid/f1', poster: null } });
   const film2 = E_FILM({ id: 'recNewsStart00004', key: 'k4', titel: 'Älterer Film', video: { id: 'attFilmApp0000012', url: 'https://bilder.example.invalid/f2', poster: null } });
   // ohne Videos: wie bisher der neueste Eintrag, kein Hinweis
   assert.equal(N.startBanner([flyer1, flyer2]), flyer1);
-  assert.equal(N.startVideo([flyer1, flyer2], null), null);
-  assert.equal(N.startVideo([flyer1, flyer2], ['attFilmApp0000011']), null);
+  assert.equal(N.startVideo([flyer1, flyer2]), null);
   // neuer Eintrag mit Video ganz oben: Der Banner bleibt beim Flyer, dazu der Hinweis
   assert.equal(N.startBanner([film1, flyer1, flyer2]), flyer1);
-  assert.equal(N.startVideo([film1, flyer1, flyer2], null), film1);
-  assert.equal(N.startVideo([film1, flyer1, flyer2], []), film1);
-  // Video schon gestartet: kein Hinweis mehr (im Reiter bleibt es) – ein älteres, noch nicht gestartetes rückt nach
-  assert.equal(N.startVideo([film1, flyer1], ['attFilmApp0000011']), null);
-  assert.equal(N.startVideo([film1, film2, flyer1], ['attFilmApp0000011']), film2);
-  assert.equal(N.startVideo([film1, film2, flyer1], ['attFilmApp0000012']), film1);
-  assert.equal(N.startVideo([film1, film2], ['attFilmApp0000012', 'attFilmApp0000011', 'attAnderes']), null);
-  // ein neues Video im selben Eintrag (andere Datei-ID) gilt wieder als neu
-  assert.equal(N.startVideo([{ ...film1, video: { ...film1.video, id: 'attFilmApp0000013' } }], ['attFilmApp0000011']).id, 'recNewsStart00003');
+  assert.equal(N.startVideo([film1, flyer1, flyer2]), film1);
+  // steht der Eintrag mit Video weiter unten (er ist der ältere), gilt der Hinweis trotzdem ihm
+  assert.equal(N.startVideo([flyer1, flyer2, film2]), film2);
+  // mehrere Videos: Der Hinweis gilt dem neuesten
+  assert.equal(N.startVideo([film1, film2, flyer1]), film1);
+  assert.equal(N.startVideo([film2, flyer1, film1]), film2);
+  // Vorgabe Karl (21.12.2026 abends): Der Hinweis bleibt dauerhaft stehen – auch wenn das Video auf dem Gerät schon
+  // lief. Am ersten Abend blendete ihn eine Liste „schon gestartet“ aus; die Regel kennt sie nicht mehr: Sie nimmt nur
+  // noch die Liste der Einträge, und was immer zusätzlich übergeben wird, ändert nichts.
+  assert.equal(N.startVideo.length, 1);
+  assert.equal(N.startVideo([film1, flyer1], ['attFilmApp0000011']), film1);
+  assert.equal(N.startVideo([film1, film2, flyer1], ['attFilmApp0000011']), film1);
+  assert.equal(N.startVideo([film1, film2], ['attFilmApp0000012', 'attFilmApp0000011', 'attAnderes']), film1);
   // nur Einträge mit Video: kein Banner
   assert.equal(N.startBanner([film1, film2]), null);
   // ein Eintrag mit Video UND Bildern bekommt auf der Startseite nur den Hinweis – der Banner zeigt den nächsten ohne Video
   const beides = E({ id: 'recNewsStart00005', key: 'k5', video: { id: 'attFilmApp0000014', url: 'https://bilder.example.invalid/f4', poster: null } });
   assert.equal(N.startBanner([beides, flyer2]), flyer2);
-  assert.equal(N.startVideo([beides, flyer2], null), beides);
+  assert.equal(N.startVideo([beides, flyer2]), beides);
   // unerwartete Eingaben
-  for (const leer of [[], null, undefined]) { assert.equal(N.startBanner(leer), null); assert.equal(N.startVideo(leer, null), null); }
-  assert.equal(N.startVideo([film1], 'kein Feld'), film1);
+  for (const leer of [[], null, undefined]) { assert.equal(N.startBanner(leer), null); assert.equal(N.startVideo(leer), null); }
   assert.equal(N.NEWS_VIDEO_HINWEIS, 'Neues Infovideo');
 });
 
@@ -1245,8 +1247,9 @@ test('App: Maße, Adressen und Meldung beim Video', () => {
     assert.equal(N.videoFehlerMelden(code, false, true), false, `Fehler ${code} ohne frische Daten`);
     assert.equal(N.videoFehlerMelden(code, true, false), false, `Fehler ${code} offline`);
   }
-  // auf dem Gerät gemerkt wird nur über Schlüssel mit Kennungen – kein Name, kein Titel
-  assert.equal(N.videoGesehenSchluessel('recKlientMuster01'), 'wl_pat_news_video_gesehen_recKlientMuster01');
+  // auf dem Gerät gemerkt wird nur über Schlüssel mit Kennungen – kein Name, kein Titel. „Schon angesehen“ merkt sich
+  // die App nicht mehr (der Hinweis der Startseite bleibt stehen): Den Schlüssel dafür gibt es nicht mehr.
+  assert.equal(N.videoGesehenSchluessel, undefined);
   assert.equal(N.videoFehlerSchluessel('attFilmApp0000001'), 'wl_news_video_fehler_attFilmApp0000001');
   assert.equal(N.newsKartenId('recNewsFilm000001'), 'news-recNewsFilm000001');
 });
@@ -1321,9 +1324,13 @@ test('Einbau: scheitert das Abspielen, holt die App einmal frische Adressen – 
   // die Dienste der App: frische News still holen (News kommen nur mit den Mitteilungen), laufende Abfrage abwarten
   const dienste = app.slice(app.indexOf('const newsVideoDienste: NewsVideoDienste = {'), app.indexOf('// Ein News-Bild lädt nicht'));
   assert.match(dienste, /auffrischen: async \(\) => \{\s*for \(let i = 0; i < 40 && isFetchingRef\.current; i\+\+\) await new Promise\(\(r\) => setTimeout\(r, 250\)\);\s*const vorher = newsStandRef\.current;\s*patMitteilungenErzwingenRef\.current = true;[^\n]*\s*try \{ await fetchDataRef\.current\(true, true, true\); \} catch \(_\) \{[^}]*\}\s*return newsStandRef\.current > vorher \? patNewsRef\.current : null;\s*\},/);
-  // „gestartet“ bleibt auf dem Gerät: nur die Datei-ID, je Klient
-  assert.match(dienste, /gestartet: \(videoId\) => \{\s*if \(!videoId \|\| \(videoGesehen \|\| \[\]\)\.includes\(videoId\)\) return;\s*const stand = gesehenErgaenzen\(videoGesehen, \[videoId\]\);\s*setVideoGesehen\(stand\);\s*if \(patientId\) speichereJson\(videoGesehenSchluessel\(patientId\), stand\);\s*\},/);
-  assert.match(app, /const v = patientId \? ladeJson<any>\(videoGesehenSchluessel\(patientId\), null\) : null;\s*setVideoGesehen\(Array\.isArray\(v\) \? v : null\);/);
+  // „Schon angesehen“ merkt sich die App nicht mehr – weder im Zustand noch auf dem Gerät: Der Hinweis der Startseite
+  // bleibt stehen (Vorgabe Karl, 21.12.2026 abends). Die Dienste des Videos kennen nur noch das Auffrischen, und beim
+  // Abspielen wird nichts vermerkt.
+  assert.equal(/videoGesehen|VideoGesehen|wl_pat_news_video_gesehen|gestartet/.test(app), false);
+  assert.match(app, /type NewsVideoDienste = \{\s*auffrischen: \(\) => Promise<NewsEintrag\[\] \| null>;[^\n]*\s*\};/);
+  assert.match(dienste, /^const newsVideoDienste: NewsVideoDienste = \{\s*(?:\/\/[^\n]*\s*)*auffrischen: async \(\) => \{/);
+  assert.match(baustein, /const beimSpielen = \(\) => \{\s*const v = ref\.current;\s*if \(laufendesNewsVideo && laufendesNewsVideo !== v\) laufendesNewsVideo\.pause\(\);\s*laufendesNewsVideo = v;\s*setZustand\('laeuft'\);\s*\};/);
 });
 
 test('Einbau, Startseite: nur ein kleiner Hinweis „Neues Infovideo“ – kein Bild, kein Video, nichts wird dafür geladen', () => {
