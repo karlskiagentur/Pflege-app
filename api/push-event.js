@@ -1,10 +1,11 @@
 import webpush from 'web-push';
 import { airtable, fetchAll, sendInfoCopy, reportError, TABLES } from './_lib.js';
 import { lohnUploadPush } from './_lohn.js';
+import { terminantwortSenden, anfragenNachfuehren } from './_terminantwort.js';
 import { pushNutzlast, einsatzZeitText, einsatzBei, mitarbeiterEinsatzText } from './_push.js';
 import { MITTEILUNGEN, zielgruppeNormal, mitteilungText } from './_mitteilungen.js';
 import { abwesenheit } from './_zeitkonto.js';
-import { fuerMitarbeiterSichtbar, vorAbsageSichtbar, heuteBerlin, MELDUNG_OFFEN, meldungOffen, anfrageLaeuft } from './_freigabe.js';
+import { fuerMitarbeiterSichtbar, vorAbsageSichtbar, heuteBerlin, MELDUNG_OFFEN, meldungOffen, anfrageLaeuft, TEXT_AN_KLIENT } from './_freigabe.js';
 
 // Die Texte für die Pflegekraft stehen in api/_push.js; von hier weiter erreichbar wie bisher.
 export { mitarbeiterEinsatzText };
@@ -22,6 +23,8 @@ export { mitarbeiterEinsatzText };
 //   dokument       Dokument freigegeben                         -> Klient
 //   mitteilung     Mitteilung auf "Senden"                      -> laut Zielgruppe + Verknüpfte
 //   terminanfrage  Anfrage eines Klienten (E-Mail ans Büro)     -> bei Änderungswunsch: Mitarbeiter des Termins
+//   terminantwort  Antwort des Büros auf eine solche Anfrage    -> Klient (Absage, neuer Termin oder Text;
+//                  legt auch den Vorschlag im Dienstplan an, api/_terminantwort.js)
 //   lohnabrechnung Lohnabrechnung hochgeladen                   -> der Mitarbeiter (api/_lohn.js)
 // Jeder Push trägt ein Ziel (siehe api/_push.js): ein Tipp darauf öffnet in der App genau die
 // Ansicht, in der der Inhalt steht. Inhalte kommen immer aus dem Datensatz, nie aus dem
@@ -172,6 +175,12 @@ export default async function handler(req, res) {
       return;
     }
 
+    // Antwort des Büros auf eine Terminanfrage (Spalte „Antwort an Klient“): eigene Regeln in api/_terminantwort.js.
+    if (type === 'terminantwort') {
+      res.status(200).json(await terminantwortSenden(recordId));
+      return;
+    }
+
     const empfaenger = new Map();
     let message = '';
     let infoKopie = null; // { typ, empfaenger } -> Info-Kopie ans Büro (nur besuch/dokument/mitteilung)
@@ -209,14 +218,19 @@ export default async function handler(req, res) {
       const maGrundsaetzlich = status !== 'Abgesagt' && !(offen && anlass === 'Abgesagt');
       // Informiert dieses „Senden“ die Pflegekraft (das Büro hat z. B. nach einem Anruf selbst auf „Bestätigt“
       // gestellt), kommt der Haken wieder weg.
-      let hakenNeu = null;
-      if (maSollWarten) hakenNeu = { [MELDUNG_OFFEN]: true };
-      else if (offen && maGrundsaetzlich) hakenNeu = { [MELDUNG_OFFEN]: false };
-      const gemerkt = await freigabeBelegen(gateTable, recordId, hakenNeu);
+      let zusatz = null;
+      if (maSollWarten) zusatz = { [MELDUNG_OFFEN]: true };
+      else if (offen && maGrundsaetzlich) zusatz = { [MELDUNG_OFFEN]: false };
+      // Der Text zu einem früheren Terminvorschlag (api/_terminantwort.js) gehört nicht zu dem, was das Büro dem Klienten
+      // jetzt aus dem Dienstplan schickt - im selben Schreibzugriff leeren.
+      if (f[TEXT_AN_KLIENT]) zusatz = { ...zusatz, [TEXT_AN_KLIENT]: null };
+      const gemerkt = await freigabeBelegen(gateTable, recordId, zusatz);
       // Haken nicht speicherbar: Der Einsatz stünde dann ohne jede Meldung in der App der Pflegekraft - lieber
       // wie früher sofort informieren (der Betreiber ist alarmiert).
       const maWartet = maSollWarten && gemerkt;
       const maJetzt = maGrundsaetzlich && !maWartet;
+      // Das Büro bestätigt einen Vorschlag aus „Terminanfragen“ selbst (z. B. nach einem Anruf): Dessen Zeile ist erledigt.
+      if (status === 'Bestätigt') await anfragenNachfuehren(rec, 'bestaetigt');
       // Urlaub/Abwesenheit (eigene Zeile ohne Klient, Spalte „Abwesend/Urlaub“): Push nur an die
       // Pflegekraft („Urlaub eingetragen – Urlaub am Mo, 09.11.“), nie an einen Klienten. Danach
       // steht die Freigabe auf „Gesendet“ (bleibt nicht auf „Senden“ hängen).

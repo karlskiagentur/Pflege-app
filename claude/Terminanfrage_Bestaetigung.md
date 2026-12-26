@@ -10,6 +10,10 @@ der Klient gefragt. Die eingeplante Pflegekraft bekommt keine Meldung, und ein k
 nicht in ihrer App. Sobald der Termin bestätigt ist, sieht sie ihn – und bekommt **genau eine** Meldung
 „Neuer Einsatz".
 
+Fragt umgekehrt ein Klient in der App nach einem Termin, kann das Büro direkt in der Zeile antworten (ablehnen,
+Text mitgeben, neuen Termin zurücksenden): siehe `Terminanfrage_Antwort.md`. Ein so gesendeter Termin folgt ab
+dann den Regeln hier.
+
 ## Ablauf
 
 | Schritt | Klient | Pflegekraft |

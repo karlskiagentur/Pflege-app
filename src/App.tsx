@@ -27,7 +27,7 @@ import { bundleAus, maInArbeit, neustartVormerken, reiterMerken, reiterNachNeust
 // Reiter „Abwesenheit“: Urlaub (ohne Feiertage) oder Krank melden – Texte und Prüfungen.
 import { ABWESENHEIT_ARTEN, artVon, statusText, statusFarbe, tageText, vorschauText, eingabeFehler, heuteLokal, type AbwesenheitArt } from './abwesenheit';
 // Besuchs-Planer der Klienten-App: Anfrage des Büros annehmen oder ändern, abgesagte Termine ohne Knöpfe.
-import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero } from './termine';
+import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero, textVomBuero, ueberholteAntworten } from './termine';
 // Hinweise des Büros für die Pflegekraft: Einsatzhinweis (einmalig, am Einsatz) und Kundenhinweis (dauerhaft, beim
 // Klienten) – nur Mitarbeiter-App.
 import { einsatzHinweis, kundenHinweis, kundenHinweiseNachKlient } from '../api/_hinweis';
@@ -1033,6 +1033,7 @@ export default function App() {
   const [confirmedTermine, setConfirmedTermine] = useState<string[]>([]);
   const [editingTermin, setEditingTermin] = useState<string | null>(null);
   const [pendingChanges, setPendingChanges] = useState<string[]>([]);
+  const terminAntwortRef = useRef<Record<string, number>>({}); // Einsatz-ID -> wann der Server „ok“/„ändern“ gespeichert hat
   
   const [newTerminDate, setNewTerminDate] = useState(""); 
   const [newTerminTime, setNewTerminTime] = useState(""); 
@@ -1199,6 +1200,13 @@ export default function App() {
             }
             setBesuche(sortedBesuche);
             besucheRef.current = sortedBesuche;
+            // Eben getippte Antworten sind in diesen Daten enthalten (src/termine.ts): Ab jetzt zählt der Stand des Servers.
+            const ueberholt = ueberholteAntworten(terminAntwortRef.current, now);
+            if (ueberholt.length > 0) {
+                ueberholt.forEach((id) => { delete terminAntwortRef.current[id]; });
+                setConfirmedTermine((prev) => prev.filter((id) => !ueberholt.includes(id)));
+                setPendingChanges((prev) => prev.filter((id) => !ueberholt.includes(id)));
+            }
 
             const tData = json.data.tasks || [];
             setTasks(tData.map((t: any) => {
@@ -1556,16 +1564,18 @@ export default function App() {
     }
   };
 
-  const handleTerminConfirm = async (recordId: string) => {
+  const handleTerminConfirm = async (recordId: string, uhrzeit: string) => {
     setConfirmedTermine([...confirmedTermine, recordId]);
     try {
         const res = await fetchWithTimeout('/api/service-submit', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: token, typ: 'Termin_bestatigen', recordId: recordId }),
+            body: JSON.stringify({ token: token, typ: 'Termin_bestatigen', recordId: recordId, uhrzeit: uhrzeit || undefined }), // Uhrzeit, die der Klient gerade sieht
         });
-        if (res.status === 409 || res.status === 404) { // inzwischen abgesagt bzw. gelöscht: verständlich melden, neu laden
+        if (res.status === 409 || res.status === 404) { // inzwischen abgesagt, geändert bzw. gelöscht: verständlich melden, neu laden
+            const geaendert = res.status === 409 && (await res.json().catch(() => null))?.grund === 'geaendert';
             setConfirmedTermine(prev => prev.filter(id => id !== recordId));
-            alert(res.status === 409 ? 'Dieser Termin wurde inzwischen abgesagt.' : 'Diesen Termin gibt es nicht mehr. Die Ansicht wird aktualisiert.');
+            if (geaendert) alert('Der Pflegedienst hat diesen Termin inzwischen geändert. Bitte sehen Sie ihn sich noch einmal an.');
+            else alert(res.status === 409 ? 'Dieser Termin wurde inzwischen abgesagt.' : 'Diesen Termin gibt es nicht mehr. Die Ansicht wird aktualisiert.');
             fetchData(true);
             return;
         }
@@ -1573,6 +1583,7 @@ export default function App() {
             const text = await res.text().catch(() => '');
             throw new Error(`Server antwortete mit ${res.status}: ${text}`);
         }
+        terminAntwortRef.current[recordId] = Date.now();
         setTimeout(() => fetchData(true), 1500);
     } catch (err: any) {
         console.error('Fehler beim Bestätigen des Termins:', err);
@@ -1604,6 +1615,7 @@ export default function App() {
             const text = await res.text().catch(() => '');
             throw new Error(`Server antwortete mit ${res.status}: ${text}`);
         }
+        terminAntwortRef.current[recordId] = Date.now();
         setNewTerminDate(""); setNewTerminTime("");
         setTimeout(() => fetchData(true), 1500);
     } catch (err: any) {
@@ -1617,7 +1629,7 @@ export default function App() {
   const handleNewTerminRequest = async () => {
       if(!requestDate) return;
       // Wichtig: Die Anfrage wird NICHT als (Geister-)Termin in die Liste geschrieben.
-      // Sie geht in die separate Inbox "Terminanfragen"; der Pflegedienst legt darauf
+      // Sie geht in die separate Inbox „Terminanfragen“; der Pflegedienst legt darauf
       // erst nach Mitarbeiter-Zuweisung einen echten Termin an. Der Klient bekommt nur
       // eine Bestätigung.
       const saveDate = requestDate;
@@ -3321,6 +3333,9 @@ export default function App() {
   // immer oben; jeder andere Termin - auch eine Anfrage des Büros - nach seinem Datum.
   const upcomingBesuche = besuche.filter((b) => terminAnstehend(b, today));
   const pastBesuche = besuche.filter((b) => terminVergangen(b, today));
+  // Fragt das Büro nach einem Termin und steht die Antwort noch aus, trägt der Reiter „Planer“ einen roten Punkt.
+  const anfrageOffen = upcomingBesuche.some((b) => anfrageVomBuero(b)
+    && terminKarte(b, { bestaetigt: confirmedTermine.includes(b.id), geaendert: pendingChanges.includes(b.id) }) === 'antworten');
 
   // Erstes Laden nach dem Öffnen: klarer Hinweis statt einer leer wirkenden Startseite
   // (sonst stünde kurz „Keine Aufgaben aktuell." und ein leerer Name da).
@@ -3509,6 +3524,7 @@ export default function App() {
             // Karte (src/termine.ts): Anfrage des Büros oder „Geplant“ -> Knöpfe; Änderungswunsch -> warten;
             // abgesagt -> nur der Hinweis (sonst setzte „Termin ok“ den Termin wieder auf „Bestätigt“).
             const karte = terminKarte(b, { bestaetigt: confirmedTermine.includes(b.id), geaendert: pendingChanges.includes(b.id) });
+            const bueroText = textVomBuero(b, karte);
 
             return (
               <div key={b.id} className={`bg-white rounded-[2rem] shadow-sm border text-left overflow-hidden transition-all duration-700 ${isHighlighted ? 'border-[#b5a48b] ring-4 ring-[#b5a48b] ring-opacity-30 bg-[#FFFBEB] scale-105' : 'border-gray-100'}`}>
@@ -3524,6 +3540,13 @@ export default function App() {
                         <p className={`text-[10px] mt-3 font-bold uppercase tracking-wider text-left ${isProposed ? 'text-gray-400 italic' : 'text-[#b5a48b]'}`}>Am {showDate}</p>
                     </div>
                 </div>
+                {/* Text des Büros zu einem Terminvorschlag (Antwort auf eine Terminanfrage) */}
+                {bueroText && (
+                    <div className="border-t border-gray-100 bg-[#F9F7F4] px-6 py-4 text-left">
+                        <p className="text-xs font-black text-[#6b5f4e]">Nachricht vom Pflegedienst</p>
+                        <p className="text-base text-[#3A3A3A] mt-1 whitespace-pre-line break-words leading-relaxed">{bueroText}</p>
+                    </div>
+                )}
                 {karte === 'abgesagt' ? (
                     <div className="bg-gray-100 text-gray-500 py-4 text-center font-black uppercase text-xs flex items-center justify-center gap-2"><X size={16} strokeWidth={3}/> Termin abgesagt</div>
                 ) : karte === 'angenommen' ? (
@@ -3548,7 +3571,7 @@ export default function App() {
                         <p className="border-t border-gray-100 bg-[#fff7ed] text-[#854F0B] px-6 py-3 text-sm font-bold text-center">Der Pflegedienst fragt: Passt Ihnen dieser Termin?</p>
                     )}
                     <div className="flex border-t border-gray-100">
-                        <button onClick={() => handleTerminConfirm(b.id)} className="flex-1 bg-[#e6f4ea] hover:bg-[#d1e7d8] text-[#1e4620] py-4 font-black uppercase text-[10px] tracking-wider transition-colors border-r border-white">Termin ok</button>
+                        <button onClick={() => handleTerminConfirm(b.id, unbox(getValue(b, 'Uhrzeit')))} className="flex-1 bg-[#e6f4ea] hover:bg-[#d1e7d8] text-[#1e4620] py-4 font-black uppercase text-[10px] tracking-wider transition-colors border-r border-white">Termin ok</button>
                         <button onClick={() => setEditingTermin(b.id)} className="flex-1 bg-[#fce8e6] hover:bg-[#fadbd8] text-[#8a1c14] py-4 font-black uppercase text-[10px] tracking-wider transition-colors">Termin ändern</button>
                     </div>
                     </>
@@ -3723,6 +3746,9 @@ export default function App() {
                 
                 {/* ROTER PUNKT (Nur ungelesene) */}
                 {t.id === 'hochladen' && unseenDocsCount > 0 && (
+                    <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-in zoom-in" />
+                )}
+                {t.id === 'planer' && anfrageOffen && (
                     <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full border-2 border-white animate-in zoom-in" />
                 )}
                 {t.id === 'dashboard' && patNeueMitteilungen.length > 0 && (

@@ -81,7 +81,7 @@ test('Anstehend oder vergangen: Anfrage des Büros nach Datum, Wartendes immer o
 
 // ---------------------------------------------------------------- Einbau in App.tsx
 test('App.tsx: Planer nutzt src/termine.ts – Knöpfe bei Anfrage, Hinweis „abgesagt“, 409 verständlich', () => {
-  assert.ok(app.includes("import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero } from './termine';"));
+  assert.ok(app.includes("import { terminKarte, terminAnstehend, terminVergangen, anfrageVomBuero, textVomBuero, ueberholteAntworten } from './termine';"));
   assert.ok(app.includes('const upcomingBesuche = besuche.filter((b) => terminAnstehend(b, today));'));
   assert.ok(app.includes('const pastBesuche = besuche.filter((b) => terminVergangen(b, today));'));
   const a = app.indexOf('const renderPlaner = () => (');
