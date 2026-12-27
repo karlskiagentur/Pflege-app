@@ -1,6 +1,7 @@
 import { airtable, requireAuth, ownOr403, sendError, reportError, handledPreflight, TABLES, NICHT_MEHR_DA } from './_lib.js';
 import { fuerKlientSichtbar, heuteBerlin, MELDUNG_OFFEN, meldungOffen } from './_freigabe.js';
 import { nachBestaetigungMelden } from './_bestaetigung.js';
+import { anfragenNachfuehren } from './_terminantwort.js';
 
 const URLAUB = 'tblPfBhWtAg9GEhWb'; // Patienten-Urlaub
 const TERMINANFRAGEN = 'tblabkgCUxZmRzz6h'; // Inbox für Klienten-Terminwünsche (nicht der Dienstplan)
@@ -9,6 +10,11 @@ const TERMINANFRAGEN = 'tblabkgCUxZmRzz6h'; // Inbox für Klienten-Terminwünsch
 // würde einen vom Büro abgesagten Termin sonst wieder auf „Bestätigt“ setzen. Die App zeigt dafür keine Knöpfe
 // (src/termine.ts); das hier schützt z. B. eine Ansicht, die vor der Absage geladen wurde.
 export const TERMIN_ABGESAGT = 'Dieser Termin wurde abgesagt.';
+// „Termin ok“ gilt für die Uhrzeit, die der Klient auf seiner Karte sieht (die App schickt sie mit). Hat das Büro den
+// Termin seitdem verschoben – z. B. einen Vorschlag berichtigt (api/_terminantwort.js) –, hätte er sonst unbemerkt eine
+// andere Zeit zugesagt. Ältere App-Stände schicken keine Uhrzeit: Für sie bleibt es wie bisher.
+export const TERMIN_GEAENDERT = 'Dieser Termin wurde inzwischen geändert.';
+const andereUhrzeit = (rec, gesehen) => Math.abs(Date.parse(String(gesehen || '')) - Date.parse(String(rec.fields.Uhrzeit || ''))) >= 60000; // eine Angabe fehlt: NaN, also nein
 const statusVon = (rec) => {
   const v = rec && rec.fields ? rec.fields.Status : '';
   return String((v && typeof v === 'object' ? v.name : v) || '').trim();
@@ -26,7 +32,7 @@ function nochPlanung(res, rec) {
 
 // Ersetzt den n8n-Webhook "service_submit" – vollständig auf Vercel, ohne n8n.
 // Erwartet JSON (kein FormData mehr):
-//   { token, typ, recordId?, nachricht?, betreff?, wunschDatum?, wunschZeit? }
+//   { token, typ, recordId?, nachricht?, betreff?, wunschDatum?, wunschZeit?, uhrzeit? }
 export default async function handler(req, res) {
   if (handledPreflight(req, res)) return;
   if (req.method !== 'POST') { res.status(405).json({ status: 'error', message: 'Nur POST' }); return; }
@@ -34,7 +40,7 @@ export default async function handler(req, res) {
     const patient = await requireAuth(req, res);
     if (!patient) return;
 
-    const { typ, recordId, nachricht, betreff, wunschDatum, wunschZeit } = req.body || {};
+    const { typ, recordId, nachricht, betreff, wunschDatum, wunschZeit, uhrzeit } = req.body || {};
     const t = String(typ || '');
 
     // Terminbestätigung: eigener Besuch -> Status "Bestätigt"
@@ -43,6 +49,7 @@ export default async function handler(req, res) {
       if (!rec) return;
       if (nochPlanung(res, rec)) return;
       if (statusVon(rec) === 'Abgesagt') { res.status(409).json({ status: 'error', message: TERMIN_ABGESAGT }); return; }
+      if (andereUhrzeit(rec, uhrzeit)) { res.status(409).json({ status: 'error', message: TERMIN_GEAENDERT, grund: 'geaendert' }); return; }
       const speichern = (fields) => airtable(`${TABLES.BESUCHE}/${recordId}`, { method: 'PATCH', body: JSON.stringify({ fields }) });
       // Terminanfrage des Büros (Haken „MA_Meldung_offen“, api/_freigabe.js - Wunsch der Geschäftsleitung
       // 14.12.2026): Die Pflegekraft weiß von dem Einsatz noch nichts. Mit der Bestätigung des Klienten bekommt
@@ -59,9 +66,11 @@ export default async function handler(req, res) {
           reportError('api/service-submit', `Besuche: Feld ${MELDUNG_OFFEN} lässt sich nicht schreiben (fehlt oder umbenannt?) - Termin ohne den Haken bestätigt`, { status: e.status });
           await speichern({ Status: 'Bestätigt' });
         }
-        // Stört die Bestätigung nie: wirft nicht, wartet höchstens einige Sekunden, meldet Fehler selbst.
-        await nachBestaetigungMelden(rec);
       }
+      // Beides stört die Bestätigung nie: wirft nicht, wartet höchstens einige Sekunden, meldet Fehler selbst.
+      //  - Meldung „Neuer Einsatz“ an die Pflegekraft (nur mit Haken, siehe oben)
+      //  - War der Termin ein Vorschlag aus „Terminanfragen“: Die Zeile des Büros steht danach auf „Übernommen“.
+      await Promise.all([meldungOffen(rec.fields) ? nachBestaetigungMelden(rec) : null, anfragenNachfuehren(rec, 'zugesagt')]);
       res.status(200).json({ status: 'success' }); return;
     }
 
@@ -91,6 +100,8 @@ export default async function handler(req, res) {
           Status: 'Neu',
         }, typecast: true }),
       });
+      // War der Termin ein Vorschlag aus „Terminanfragen“: Die beantwortete Zeile ist erledigt, es geht in der neuen weiter.
+      await anfragenNachfuehren(rec, 'aendern');
       res.status(200).json({ status: 'success' }); return;
     }
 

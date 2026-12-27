@@ -29,6 +29,7 @@ export const INTERNE_FELDER = {
     'Push_Absage_MA_Am',                                                // Push-Sperre (intern)
     'MA_Meldung_offen',                                                 // Haken „Pflegekraft weiß von der Terminanfrage noch nichts“ (intern, api/_freigabe.js)
     'Urlaubsantrag',                                                    // Verweis Urlaubsantrag -> Dienstplan (intern)
+    'Terminanfragen',                                                   // Verweis auf die Zeile des Büros, die der Termin beantwortet (intern)
   ],
   dokument: ['Drive_Link', 'Push_Gesendet', 'Push_senden'],
 };

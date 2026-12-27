@@ -60,6 +60,25 @@ export function terminKarte(t: unknown, gerade: { bestaetigt?: boolean; geaender
   return 'antworten';
 }
 
+/**
+ * Text des Büros zu einem Terminvorschlag (Antwort auf eine Terminanfrage, api/_terminantwort.js): Er steht auf der
+ * Karte, solange der Termin angeboten oder angenommen ist. Wartet der Klient auf eine neue Antwort oder ist der
+ * Termin abgesagt, gehört der Text zu einem überholten Vorschlag und bleibt weg.
+ */
+export function textVomBuero(t: unknown, karte: TerminKarte): string {
+  return karte === 'antworten' || karte === 'angenommen' ? feld(t, 'Text an Klient') : '';
+}
+
+/**
+ * Eben getippte Antworten („Termin ok“, „Termin ändern“) überbrücken nur die Zeit, bis der Termin neu geladen ist. Ab dem
+ * ersten Abruf, der NACH dem Speichern begonnen hat, gilt wieder allein der Stand des Servers – sonst bliebe ein neuer
+ * Vorschlag des Büros in einer noch geöffneten App auf „Warten auf Rückmeldung“ stehen, ohne Knöpfe.
+ * gespeichert: Einsatz-ID -> Zeitpunkt, zu dem der Server die Antwort bestätigt hat. Ergebnis: die überholten IDs.
+ */
+export function ueberholteAntworten(gespeichert: Record<string, number>, abrufBeginn: number): string[] {
+  return Object.keys(gespeichert).filter((id) => gespeichert[id] <= abrufBeginn);
+}
+
 const zeitpunkt = (t: unknown): number => {
   const z = feld(t, 'Uhrzeit');
   return z ? new Date(z).getTime() : NaN;

@@ -141,3 +141,23 @@ export async function pushAnMitarbeiter(personal, titel, text, ziel) {
     return { gesendet: false, grund: 'Zustellung abgelehnt', code };
   }
 }
+
+/**
+ * Push an einen Klienten (Patienten-Record mit Push_Subscription) - für Antworten, die ohnehin in seiner App stehen
+ * (api/_terminantwort.js). Wirft nie. Ergebnis: { gesendet: true } oder { gesendet: false, grund, fehler? };
+ * fehler nur bei technischen Problemen (Netz, Schlüssel), nicht bei einem fehlenden oder abgelaufenen Abo.
+ */
+export async function pushAnKlient(klient, titel, text, ziel) {
+  const abo = klient && klient.fields && klient.fields.Push_Subscription;
+  if (!abo) return { gesendet: false, grund: 'Kein Push-Abo' };
+  try {
+    const subscription = typeof abo === 'string' ? JSON.parse(abo) : abo;
+    konfigurieren();
+    await webpush.sendNotification(subscription, pushNutzlast(titel, text, ziel));
+    return { gesendet: true };
+  } catch (err) {
+    const code = err && err.statusCode;
+    if (code) return { gesendet: false, grund: code === 404 || code === 410 ? 'Abo abgelaufen' : 'Zustellung abgelehnt' };
+    return { gesendet: false, grund: 'Zustellung fehlgeschlagen', fehler: err };
+  }
+}

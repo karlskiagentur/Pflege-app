@@ -211,20 +211,8 @@ export function personAusFeldern(art, f) {
   return { person: { art, anrede, name, anschrift, nummer }, pin, anschriftFehlt: !(strasse && plzort) };
 }
 
-// --- Takt -----------------------------------------------------------------------------------------
-/**
- * Liefert eine Funktion, die zwischen zwei Durchläufen mindestens abstandMs() Millisekunden lässt –
- * gemessen von Beginn zu Beginn, ohne unnötiges Warten. Uhr und Warten sind austauschbar, damit die
- * Tests ohne echte Wartezeit und unabhängig von der Auslastung des Rechners laufen.
- */
-export function taktgeber(abstandMs, uhr = () => Date.now(), warte = (ms) => new Promise((fertig) => { setTimeout(fertig, ms); })) {
-  let letzter = -Infinity;
-  return async function imTakt() {
-    const rest = letzter + abstandMs() - uhr();
-    if (rest > 0) await warte(rest);
-    letzter = uhr();
-  };
-}
+// --- Takt der Anfragen an Airtable (siehe api/_takt.js) --------------------------------------------
+export { taktgeber } from './_takt.js';
 
 // --- Schutz: nichts davon geht je an eine App -----------------------------------------------------
 // Jede Spalte mit „Zugangsbrief“ im Namen (auch nach einer Umbenennung wie „Zugangs-Brief“) und jedes

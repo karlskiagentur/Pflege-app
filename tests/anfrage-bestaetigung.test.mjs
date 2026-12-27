@@ -790,14 +790,14 @@ test('Ablauf wie im Betrieb: Anfrage wird abgesagt, ohne dass der Klient zugesag
 });
 
 // ================================================================ Abgrenzung
-test('Abgrenzung: keine neue Automation, kein neuer Aufruf-Typ, keine Namen im Protokoll - und die Apps bleiben unverändert', () => {
+test('Abgrenzung: kein Aufruf-Typ für die Bestätigung, keine Namen im Protokoll - und die Apps lesen den Haken nicht', () => {
   const lies = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
   const bestaetigung = lies('../api/_bestaetigung.js');
   assert.equal(/console\.(log|info|debug)/.test(bestaetigung), false, 'nichts wird protokolliert');
   assert.equal(/Patient_Name|Klient_Name/.test(bestaetigung), false, 'der Baustein fasst keine Namen an (Texte baut api/_push.js)');
-  // /api/push-event kennt weiterhin genau diese Typen (ein Aufruf „bestätigt“ von außen ist nicht nötig)
+  // /api/push-event kennt genau diese Typen (ein Aufruf „bestätigt“ von außen ist nicht nötig; „terminantwort“: 26.12.2026)
   const pe = lies('../api/push-event.js');
-  assert.deepEqual([...pe.matchAll(/type === '([a-z]+)'/g)].map((m) => m[1]).sort(), ['absage', 'besuch', 'dokument', 'lohnabrechnung', 'mitteilung', 'terminanfrage']);
+  assert.deepEqual([...pe.matchAll(/type === '([a-z]+)'/g)].map((m) => m[1]).sort(), ['absage', 'besuch', 'dokument', 'lohnabrechnung', 'mitteilung', 'terminanfrage', 'terminantwort']);
   // Die Apps lesen den Haken nicht: Die Regel gilt allein auf dem Server
   for (const datei of ['../src/App.tsx', '../src/neuigkeiten.ts', '../src/termine.ts', '../public/sw.js']) assert.equal(lies(datei).includes('MA_Meldung'), false, datei);
 });

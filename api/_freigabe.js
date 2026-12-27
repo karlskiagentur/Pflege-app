@@ -76,7 +76,8 @@ export function einsatzTag(fields) {
   return Number.isFinite(zeitpunkt) ? berlin(zeitpunkt).datum : '';
 }
 
-const istZeitErfasst = (f) => wert(f.Erledigt_Am).trim() !== '' || Number(wert(f.Dauer_Ist)) > 0;
+/** true = für den Einsatz ist eine Ist-Zeit erfasst (er hat stattgefunden). */
+export const istZeitErfasst = (f) => wert(f.Erledigt_Am).trim() !== '' || Number(wert(f.Dauer_Ist)) > 0;
 
 /** Heutiger Kalendertag in deutscher Zeit (YYYY-MM-DD). */
 export const heuteBerlin = (jetzt = Date.now()) => berlin(jetzt).datum;
@@ -132,4 +133,15 @@ export function vorAbsageSichtbar(fields, heute) {
 export function fuerKlientSichtbar(fields, heute) {
   const f = fields && typeof fields === 'object' ? fields : {};
   return nachFreigabeSichtbar(f, heute);
+}
+
+// Text des Büros zu einem Terminvorschlag (Spalte am Einsatz, gesetzt von api/_terminantwort.js): Die Klienten-App zeigt
+// ihn auf der Terminkarte. Er richtet sich nur an den Klienten - die Mitarbeiter-App bekommt ihn nicht (/api/ma-termine).
+export const TEXT_AN_KLIENT = 'Text an Klient';
+
+/** Kopie des Einsatzes ohne den Text an den Klienten (Original bleibt unverändert). */
+export function ohneKlientenText(record) {
+  if (!record || !record.fields || !(TEXT_AN_KLIENT in record.fields)) return record;
+  const { [TEXT_AN_KLIENT]: _nurFuerDenKlienten, ...fields } = record.fields;
+  return { ...record, fields };
 }
