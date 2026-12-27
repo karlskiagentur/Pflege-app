@@ -11,6 +11,8 @@ import {
 import { subscribeToPush, isPushSubscribed, subscribeMitarbeiter, VAPID_APP_SERVER_KEY, pushVomKontoLoesen, pushAboUebernehmen } from './push';
 import { reportClientError, fetchWithTimeout } from './report';
 import { anmeldeFehlerText } from './anmeldung';
+// Erstes Laden nach der Anmeldung und beim Öffnen: nichts zeigen, was sich mit den Daten gleich wieder ändert.
+import { ersteLadung, LADEKARTE_HOECHSTENS_MS } from './laden';
 import { dateiVorbereiten, UploadFehler, ZU_GROSS_TEXT } from './upload';
 import PdfVorschau from './PdfVorschau';
 // Startseite vor der Anmeldung („Rundum umsorgt“) mit der Auswahl Klient/Mitarbeiter.
@@ -394,6 +396,36 @@ const logoErsatz = (e: React.SyntheticEvent<HTMLImageElement>) => {
     img.dataset.ersatz = '1';
     img.src = '/logo-weiss.png';
 };
+
+// Erstes Laden der Klienten-App, nach der Anmeldung und beim Öffnen (Regel: src/laden.ts). Solange die Daten fehlen,
+// steht nur diese Karte da: noch kein Kopf, keine Reiter, keine leere Startseite. Danach ist die App auf einmal fertig.
+// Nach „Anmelden“ bleibt die Karte einfach stehen, nur ihr Inhalt wechselt: Sie übernimmt die Höhe des Formulars (hoehe,
+// je nach Gerät und Schrift um ein, zwei Pixel verschieden; beim Öffnen der App 0 = die übliche Höhe), und das Logo sitzt an
+// derselben Stelle – 31 Pixel tiefer als der Innenrand, so hoch ist im Formular die Zeile „Zurück“.
+// zuLange = Reserve, falls kein Abruf läuft (niemand bleibt hier hängen).
+function Ladekarte({ hoehe, zuLange }: { hoehe: number; zuLange: () => void }) {
+  const zuLangeRef = useRef(zuLange);
+  zuLangeRef.current = zuLange;
+  useEffect(() => {
+    // Das weiße Logo der Kopfzeile schon holen - sonst erschiene es erst nach dem Rest der App.
+    const logo = new Image();
+    logo.src = LOGO_WEISS_URL;
+    const reserve = window.setTimeout(() => zuLangeRef.current(), LADEKARTE_HOECHSTENS_MS);
+    return () => window.clearTimeout(reserve);
+  }, []);
+  return (
+    <div className="min-h-screen bg-[#F9F7F4] flex items-center justify-center p-6" role="status" aria-live="polite">
+      <div style={{ minHeight: hoehe || 455 }} className="bg-white p-8 rounded-[3rem] shadow-xl w-full max-w-sm flex flex-col items-center text-center">
+        <img src="/logo.png" alt="Wunschlos Pflege" width={842} height={212} className="w-48 h-auto mt-[31px]" />
+        <div className="flex-1 flex flex-col items-center justify-center">
+          <RefreshCw size={36} className="animate-spin text-[#b5a48b]" />
+          <p className="mt-5 text-lg font-black text-[#3A3A3A]">Ihre Daten werden geladen …</p>
+          <p className="mt-1 text-sm text-gray-400">Einen Moment bitte.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // Hinweis „Neue Version verfügbar“ (Klienten- und Mitarbeiter-Ansicht): Ein Tipp lädt die App neu.
 function NeueVersionHinweis() {
@@ -853,12 +885,17 @@ function NewsKarte({ eintrag, fehler, videoDienste }: { eintrag: NewsEintrag; fe
 
 export default function App() {
   const [patientId, setPatientId] = useState<string | null>(localStorage.getItem('active_patient_id'));
-  const [token, setToken] = useState<string | null>(localStorage.getItem('active_token'));
+  // „null“ als Text ist ein Überbleibsel alter Fassungen und kein Schlüssel: Damit wird nie geladen, also anmelden lassen.
+  const [token, setToken] = useState<string | null>(() => {
+    const gemerkt = localStorage.getItem('active_token');
+    return gemerkt === 'null' ? null : gemerkt;
+  });
   // Push-Status Patient: 'idle' = noch nicht aktiviert, 'granted' = aktiv, 'denied' = blockiert, 'install' = iOS ohne Home-Bildschirm-Installation
   const [patientPushStatus, setPatientPushStatus] = useState<'idle' | 'granted' | 'denied' | 'install'>('idle');
   const [fullName, setFullName] = useState('');
   const [loginCode, setLoginCode] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const formularHoeheRef = useRef(0);           // Höhe des Anmeldeformulars – die Ladekarte übernimmt sie
   const [loginError, setLoginError] = useState<string | null>(null);
 
   const [loginMode, setLoginMode] = useState<'select' | 'patient' | 'mitarbeiter'>('select');
@@ -868,6 +905,7 @@ export default function App() {
   const [mitarbeiterTermine, setMitarbeiterTermine] = useState<any[]>([]);
   const [mitarbeiterLoading, setMitarbeiterLoading] = useState(false);
   const [mitarbeiterError, setMitarbeiterError] = useState<string | null>(null);
+  const [maFertigFuer, setMaFertigFuer] = useState<string | null>(null); // Konto, für das schon ein Abruf beendet ist (src/laden.ts)
   const maLaedtRef = useRef(false);             // Einsätze werden gerade geladen
   const maLetzterAbrufRef = useRef<number>(0);  // Zeitpunkt des letzten erfolgreichen Ladens
   // Ist-Dauer-Erfassung durch den Pfleger (pro Termin)
@@ -933,6 +971,7 @@ export default function App() {
   const newsStandRef = useRef<number>(0);
   const newsZielRef = useRef<string>('');
   const [loading, setLoading] = useState(false);
+  const [fertigFuer, setFertigFuer] = useState<string | null>(null); // Klient, für den schon ein Abruf beendet ist (src/laden.ts)
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   
   // DATEN
@@ -1232,12 +1271,15 @@ export default function App() {
         clearTimeout(timeoutId);
         isFetchingRef.current = false;
         if (!background) setLoading(false);
+        setFertigFuer(patientId); // mit Daten oder mit einem Fehler: Ab jetzt zeigt die App sich selbst
     }
   };
 
+  // Auch auf den Schlüssel achten: Steht auf dem Gerät noch die Klienten-ID, aber kein Schlüssel mehr, ändert die
+  // Anmeldung desselben Klienten nur ihn - ohne diesen zweiten Auslöser bliebe die App leer.
   useEffect(() => {
       if (patientId) fetchData(false);
-  }, [patientId]);
+  }, [patientId, token]);
 
   // Beim Zurückkehren in die App (z. B. Tipp auf eine Push-Nachricht) leise aktualisieren.
   // iOS und Android holen eine bereits geöffnete App nur in den Vordergrund, ohne sie neu
@@ -1383,8 +1425,9 @@ export default function App() {
       }).then(() => fetchData(true)).catch(e => console.error(e));
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault(); 
+    const formular = e.currentTarget;
     setLoginError(null);
 
     setIsLoggingIn(true);
@@ -1394,6 +1437,7 @@ export default function App() {
       if (data.status === "success" && data.patientId && data.token) {
         localStorage.setItem('active_patient_id', data.patientId);
         localStorage.setItem('active_token', data.token);
+        formularHoeheRef.current = formular.getBoundingClientRect().height;
         setPatientId(data.patientId);
         setToken(data.token);
       } else { 
@@ -1841,6 +1885,7 @@ export default function App() {
     } finally {
       maLaedtRef.current = false;
       if (!quiet) setMitarbeiterLoading(false);
+      setMaFertigFuer(mitarbeiterId);
       if (maVollNachholenRef.current) {
         maVollNachholenRef.current = false;
         window.setTimeout(() => maAbrufRef.current(true, true), 0);
@@ -2235,8 +2280,10 @@ export default function App() {
     const morgen = new Date(heute);
     morgen.setDate(morgen.getDate() + 1);
 
-    // Erstes Laden nach dem Öffnen (noch keine Einsätze im Speicher).
-    const ersteLadungMa = mitarbeiterLoading && mitarbeiterTermine.length === 0;
+    // Erstes Laden nach dem Öffnen (noch keine Einsätze im Speicher) - vom ersten Bild an, sonst stünde für einen
+    // Augenblick „Heute keine Einsätze“ da. Ohne Namen wird nichts geladen (Auslöser oben), also auch nicht gewartet.
+    const ersteLadungMa = ersteLadung({ daten: mitarbeiterTermine.length > 0, laeuft: mitarbeiterLoading,
+      konto: mitarbeiterName ? mitarbeiterId : null, fertigFuer: maFertigFuer });
 
     // Zuordnung über zeitpunktMs: Uhrzeit, ganztägige Abwesenheit über ihr Datum (NaN = nirgends).
     const termineHeute = mitarbeiterTermine.filter(t => {
@@ -3286,6 +3333,12 @@ export default function App() {
     </div>
   );
 
+  // Noch keine Daten: nur die Ladekarte. Welche Reiter es gibt (News), der Name im Kopf und der Inhalt stehen erst mit
+  // den Daten fest - die App erscheint deshalb auf einmal und fertig (src/laden.ts).
+  if (ersteLadung({ daten: !!patientData, laeuft: loading, konto: patientId, fertigFuer })) return (
+    <Ladekarte hoehe={formularHoeheRef.current} zuLange={() => { setFertigFuer(patientId); setLoading(false); }} />
+  );
+
   const openTasksCount = tasks.filter(t => !t.done).length;
   // Bestätigte Originale ausblenden - sichtbar bleibt nur die unterschriebene Version
   const sichtbareDokumente = documents.filter(d =>
@@ -3320,16 +3373,6 @@ export default function App() {
   // Fragt das Büro nach einem Termin und steht die Antwort noch aus, trägt der Reiter „Planer“ einen roten Punkt.
   const anfrageOffen = upcomingBesuche.some((b) => anfrageVomBuero(b)
     && terminKarte(b, { bestaetigt: confirmedTermine.includes(b.id), geaendert: pendingChanges.includes(b.id) }) === 'antworten');
-
-  // Erstes Laden nach dem Öffnen: klarer Hinweis statt einer leer wirkenden Startseite
-  // (sonst stünde kurz „Keine Aufgaben aktuell." und ein leerer Name da).
-  const renderErsteLadung = () => (
-    <div className="flex flex-col items-center justify-center text-center py-24 animate-in fade-in" role="status" aria-live="polite">
-        <RefreshCw size={36} className="animate-spin text-[#b5a48b]" />
-        <p className="mt-5 text-lg font-black text-[#3A3A3A]">Ihre Daten werden geladen …</p>
-        <p className="mt-1 text-sm text-gray-400">Einen Moment bitte.</p>
-    </div>
-  );
 
   const renderDashboard = () => (
     <div className="space-y-8 animate-in fade-in">
@@ -3665,7 +3708,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-white pb-32 text-left select-none font-sans text-[#3A3A3A]" onMouseMove={handleDrag} onTouchMove={handleDrag} onMouseUp={() => isDragging.current = false} onTouchEnd={() => isDragging.current = false}>
+    <div className="min-h-screen bg-white pb-32 text-left select-none font-sans text-[#3A3A3A] motion-safe:animate-einblenden" onMouseMove={handleDrag} onTouchMove={handleDrag} onMouseUp={() => isDragging.current = false} onTouchEnd={() => isDragging.current = false}>
       
       {errorMsg && (
           // Schwebt unter dem Kopfbereich (vorher überdeckte die Meldung durch "relative" die
@@ -3708,13 +3751,11 @@ export default function App() {
       </header>
 
       <main className="max-w-md mx-auto px-6 pt-6">
-        {!patientData && loading ? renderErsteLadung() : (<>
         {activeTab === 'dashboard' && renderDashboard()}
         {activeTab === 'planer' && renderPlaner()}
         {activeTab === 'hochladen' && renderHochladen()}
         {activeTab === 'urlaub' && renderUrlaub()}
         {activeTab === NEWS_REITER && renderNews()}
-        </>)}
       </main>
       
       <nav className="fixed bottom-0 left-0 right-0 bg-white/95 border-t flex justify-around p-5 pb-11 z-50 rounded-t-[3rem] shadow-2xl">{[ { id: 'dashboard', icon: LayoutDashboard, label: 'Home' }, { id: 'planer', icon: CalendarDays, label: 'Planer' }, { id: 'hochladen', icon: Upload, label: 'Upload' }, { id: 'urlaub', icon: Plane, label: 'Urlaub' },
