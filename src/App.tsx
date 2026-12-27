@@ -13,6 +13,8 @@ import { reportClientError, fetchWithTimeout } from './report';
 import { anmeldeFehlerText } from './anmeldung';
 import { dateiVorbereiten, UploadFehler, ZU_GROSS_TEXT } from './upload';
 import PdfVorschau from './PdfVorschau';
+// Startseite vor der Anmeldung („Rundum umsorgt“) mit der Auswahl Klient/Mitarbeiter.
+import Startseite from './Startseite';
 import {
   zielAusAdresse, istPushZiel, ladeJson, speichereJson, einsatzStand, einsatzMarken, neueSchluessel,
   gesehenErgaenzen, datumMs, anzeigeZeit, type PushZiel, type EinsatzMarke,
@@ -3225,31 +3227,13 @@ export default function App() {
   }
 
 
+  // Startseite vor der Anmeldung: „Rundum umsorgt“ mit den Knöpfen „Ich bin Klient“ / „Ich bin Mitarbeiter“
+  if ((!patientId || !token) && loginMode === 'select') return (
+    <Startseite onKlient={() => setLoginMode('patient')} onMitarbeiter={() => setLoginMode('mitarbeiter')} />
+  );
+
   if (!patientId || !token) return (
     <div className="min-h-screen bg-[#F9F7F4] flex items-center justify-center p-6">
-
-        {/* AUSWAHL-SCREEN */}
-        {loginMode === 'select' && (
-          <div className="bg-white p-8 rounded-[3rem] shadow-xl w-full max-w-sm animate-in fade-in">
-            <img src="/logo.png" alt="Logo" className="w-48 mx-auto mb-8" />
-            <h2 className="text-center text-lg font-black mb-2 text-[#3A3A3A]">Willkommen</h2>
-            <p className="text-center text-xs text-gray-400 mb-8">Wer möchte sich anmelden?</p>
-
-            <button
-              onClick={() => setLoginMode('patient')}
-              className="w-full bg-[#b5a48b] text-white py-6 rounded-2xl font-black uppercase shadow-lg active:scale-95 transition-all mb-4 flex items-center justify-center gap-3"
-            >
-              <User size={20} /> Ich bin Klient
-            </button>
-
-            <button
-              onClick={() => setLoginMode('mitarbeiter')}
-              className="w-full bg-white border-2 border-[#b5a48b] text-[#b5a48b] py-6 rounded-2xl font-black uppercase active:scale-95 transition-all flex items-center justify-center gap-3"
-            >
-              <FileCheck size={20} /> Ich bin Mitarbeiter
-            </button>
-          </div>
-        )}
 
         {/* LOGIN-FORMULAR (Patient ODER Mitarbeiter) */}
         {loginMode !== 'select' && (
@@ -3273,7 +3257,7 @@ export default function App() {
               <div className="w-full flex items-stretch gap-2 mb-4">
                 {/* Eigenes Kästchen mit fest vorgegebenem "L" – der Klient tippt nur die Ziffern seiner Kunden-Nr. */}
                 <div className="bg-[#F9F7F4] rounded-2xl px-5 flex items-center justify-center text-2xl font-black text-[#b5a48b] select-none">L</div>
-                <input type="text" inputMode="numeric" value={fullName} onChange={(e)=>setFullName(e.target.value.replace(/\D/g,''))} className="flex-1 bg-[#F9F7F4] p-5 rounded-2xl outline-none" placeholder="Kunden-Nr" required />
+                <input type="text" inputMode="numeric" value={fullName} onChange={(e)=>setFullName(e.target.value.replace(/\D/g,''))} className="flex-1 min-w-0 bg-[#F9F7F4] p-5 rounded-2xl outline-none" placeholder="Kunden-Nr" required />
               </div>
             ) : (
               <input type="text" inputMode="numeric" value={fullName} onChange={(e)=>setFullName(e.target.value)} className="w-full bg-[#F9F7F4] p-5 rounded-2xl mb-4 outline-none" placeholder="Mitarbeiter-ID" required />
