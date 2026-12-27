@@ -49,6 +49,21 @@ nachziehen. Der Test hält die Beispiele fest, weil sie Leistungen des Pflegedie
 Ziffern und die üblichen Satzzeichen; die Handschrift der Sprechblase nur die Zeichen von „Guten Morgen!", „Guten
 Tag!" und „Guten Abend!".
 
+## Nach dem Anmelden: die Ladekarte
+
+Bis die Daten da sind, zeigt die Klienten-App nur eine ruhige Karte mit Logo und „Ihre Daten werden geladen …" – dieselbe
+Karte wie im Anmeldeformular, an derselben Stelle. Erst dann erscheint die App, auf einmal und fertig. Vorher stand beim
+Laden schon eine leere App mit vier Reitern da und sprang mit den Daten um: fünf Reiter (ob es „News" gibt, steht erst mit
+den Daten fest), höhere Kopfzeile mit Namen, Inhalt (Fund Karl, 27.12.2026). Dasselbe gilt beim Öffnen der App, wenn man
+noch angemeldet ist.
+
+- Regel: `src/laden.ts` · Karte: `Ladekarte` in `src/App.tsx` · Tests: `tests/laden.test.mjs`.
+- Nach „Anmelden" bewegt sich nichts: Die Karte übernimmt die Höhe des Formulars, das Logo sitzt an derselben Stelle. Wer
+  im Formular etwas über dem Logo ändert, zieht den Abstand in `Ladekarte` nach.
+- Scheitert das Laden, erscheint die App mit „Verbindungsproblem" und „Erneut versuchen". Spätestens nach 25 Sekunden ist
+  die Karte weg, auch wenn gar nichts antwortet.
+- Die Mitarbeiter-App hat keine Ladekarte: Dort stehen Rahmen und Notrufnummern sofort da, die Listen zeigen „wird geladen".
+
 ## Wenn etwas ausfällt
 
 - Ein Bild lädt nicht: Es fehlt still (bei den Händen immer das ganze Bild, nie nur eine Hälfte). Logo, Herz, Satz, Decke
