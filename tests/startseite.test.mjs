@@ -1,7 +1,7 @@
 // Startseite vor der Anmeldung („Rundum umsorgt“, Wunsch Karl vom 26.12.2026, Farben und Hände vom 27.12.2026).
 // Geprüft wird: Gruß und Texte, der Zeilenwechsel mit seinem Ende, die Anordnung auf allen Bühnengrößen (nichts ragt
 // hinaus, nichts liegt aufeinander), die Farben (nur die Töne der bisherigen Anmeldung), die Bilddateien samt Größenbudget
-// und der Einbau in Startseite.tsx, StartHaende.tsx, startseite.css und App.tsx. Die Regeln (src/startseite.ts) werden mit
+// und der Einbau in Startseite.tsx, StartHaende.tsx, startseite.css und App.tsx. Die Regeln (src/startseite-regeln.ts) werden mit
 // dem TypeScript-Compiler übersetzt. Aufruf: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ import './_hilfen.mjs';
 
 const pfad = (p) => new URL(`../${p}`, import.meta.url);
 const lies = (p) => readFileSync(pfad(p), 'utf8');
-const js = ts.transpileModule(lies('src/startseite.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const js = ts.transpileModule(lies('src/startseite-regeln.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const S = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 const tsx = lies('src/Startseite.tsx');
 const haende = lies('src/StartHaende.tsx');

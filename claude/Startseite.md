@@ -32,7 +32,7 @@ Kochen …) und das passende Ding hüpft. Unter den Händen stehen die beiden Kn
 
 | Datei | Inhalt |
 |---|---|
-| `src/startseite.ts` | Texte der wechselnden Zeile (`ZEILEN`), Gruß nach der Uhrzeit, Plätze der Dinge je Bildschirmhöhe |
+| `src/startseite-regeln.ts` | Texte der wechselnden Zeile (`ZEILEN`), Gruß nach der Uhrzeit, Plätze der Dinge je Bildschirmhöhe |
 | `src/Startseite.tsx` | Aufbau und Ablauf, das Herz als Vektor (aus `public/logo.png` nachgezeichnet) |
 | `src/StartHaende.tsx` | die beiden Hände auf der Decke, in drei Ebenen |
 | `src/startseite.css` | Gestaltung und Bewegungen (alle Klassen beginnen mit `wl-`) |
@@ -43,7 +43,7 @@ Kochen …) und das passende Ding hüpft. Unter den Händen stehen die beiden Kn
 Die kleinen Dinge und die Wolldecke sind eigene 3D-Bilder. Die Hände stammen aus dem Bild, das Karl am 27.12.2026
 geschickt hat (freigestellt, blasser, Ärmel im Ton der App).
 
-**Text ändern:** in `src/startseite.ts` die Zeile in `ZEILEN` ändern und denselben Text in `tests/startseite.test.mjs`
+**Text ändern:** in `src/startseite-regeln.ts` die Zeile in `ZEILEN` ändern und denselben Text in `tests/startseite.test.mjs`
 nachziehen. Der Test hält die Beispiele fest, weil sie Leistungen des Pflegedienstes nennen. Die längste Zeile ist
 „bei einer Tasse Kaffee" – länger sollte keine werden (320 Pixel breite Handys). Die Schrift enthält Buchstaben,
 Ziffern und die üblichen Satzzeichen; die Handschrift der Sprechblase nur die Zeichen von „Guten Morgen!", „Guten

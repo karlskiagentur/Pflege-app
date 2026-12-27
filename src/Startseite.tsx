@@ -1,5 +1,5 @@
 // Startseite vor der Anmeldung: „Rundum umsorgt“ (Wunsch Karl, 26.12.2026; Farben, Anordnung und Hände nach seiner
-// Rückmeldung vom 27.12.2026). Regeln und Anordnung: src/startseite.ts, die Hände auf der Decke: src/StartHaende.tsx.
+// Rückmeldung vom 27.12.2026). Regeln und Anordnung: src/startseite-regeln.ts, die Hände auf der Decke: src/StartHaende.tsx.
 // Ablauf (rund 4 Sekunden): Logo in der Mitte -> es rückt nach oben, das Herz aus dem Logo steigt hinter der Decke auf.
 // Im selben Augenblick finden oben Hand und Mensch zusammen und unten die beiden Hände -> die Hand gibt die kleinen Dinge
 // des Alltags weiter, der Satz erscheint Wort für Wort -> die letzte Zeile wechselt, das passende Ding hüpft.
@@ -11,7 +11,7 @@
 //   - Bewegt werden nur Lage und Deckkraft (transform/opacity): Das schafft auch ein älteres Handy ruckelfrei.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { FileCheck, User } from 'lucide-react';
-import { anordnung, gruss, naechsteZeile, zeileRuht, zeileZu, ZEILE_MS, ZEILEN, ZEILEN_START, type Ding, type Platz, type ZeilenStand } from './startseite';
+import { anordnung, gruss, naechsteZeile, zeileRuht, zeileZu, ZEILE_MS, ZEILEN, ZEILEN_START, type Ding, type Platz, type ZeilenStand } from './startseite-regeln';
 import StartHaende from './StartHaende';
 import './startseite.css';
 import decke from './assets/start/decke.webp?url';
