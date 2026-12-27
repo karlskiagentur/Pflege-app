@@ -247,3 +247,10 @@ test('App.tsx: Die Startseite steht vor der Anmeldung, das Formular danach ist u
   assert.equal((app.match(/Ich bin (Klient|Mitarbeiter)</g) || []).length, 0, 'die alte Auswahl ist weg');
   assert.doesNotMatch(app, /Willkommen<\/h2>/);
 });
+
+test('Anmeldeformular: Das Feld „Kunden-Nr“ bleibt im Kasten', () => {
+  // Ein Eingabefeld in einer Flex-Zeile schrumpft ohne min-w-0 nicht unter seine Grundbreite (rund 20 Zeichen) – es
+  // ragte dadurch auf jedem Handy rechts über den weißen Kasten hinaus.
+  const zeile = app.split('\n').find((z) => z.includes('placeholder="Kunden-Nr"'));
+  assert.match(zeile, /className="flex-1 min-w-0 /);
+});
