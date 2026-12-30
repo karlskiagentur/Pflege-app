@@ -1,4 +1,5 @@
 import { airtable, requireAuth, ownOr403, sendError, handledPreflight, TABLES } from './_lib.js';
+import { GRENZE } from './_bremse.js';
 
 const BASE = process.env.AIRTABLE_BASE_ID || 'appI0GYyx7yq85YLH';
 const AT_TOKEN = process.env.AIRTABLE_TOKEN || process.env.AIRTABLE_API_KEY;
@@ -11,7 +12,7 @@ export default async function handler(req, res) {
   if (handledPreflight(req, res)) return;
   if (req.method !== 'POST') { res.status(405).json({ status: 'error', message: 'Nur POST' }); return; }
   try {
-    const patient = await requireAuth(req, res);
+    const patient = await requireAuth(req, res, GRENZE.anlegen);
     if (!patient) return;
 
     const { typ, filename, mimeType, fileBase64, originalDocumentId } = req.body || {};

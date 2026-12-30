@@ -1,5 +1,4 @@
-import crypto from 'crypto';
-import { airtable, sendError, handledPreflight, TABLES } from './_lib.js';
+import { airtable, sendError, handledPreflight, anmeldungErlaubt, versuchStreichen, sitzungsSchluessel, TABLES } from './_lib.js';
 
 const LOCK_AFTER = 5;
 const LOCK_MINUTES = 15;
@@ -14,6 +13,7 @@ export default async function handler(req, res) {
   if (!/^\d+$/.test(String(name || '')) || !/^\d+$/.test(String(code || ''))) {
     res.status(401).json({ status: 'error', message: 'Login fehlgeschlagen' }); return;
   }
+  if (!anmeldungErlaubt(req, res, Number(name))) return; // Schutzbremse gegen dauerndes Einloggen (api/_bremse.js)
   try {
     // Ein Query per Anmelde_ID; Code-Vergleich + Sperr-Logik in JS (wie patient-login).
     const formula = encodeURIComponent(`{Anmelde_ID} = ${Number(name)}`);
@@ -46,11 +46,12 @@ export default async function handler(req, res) {
     }
 
     // Erfolg: kryptografischer Token, Sperrzähler zurücksetzen
-    const token = crypto.randomBytes(30).toString('base64url');
+    const token = sitzungsSchluessel();
     await airtable(`${TABLES.PERSONAL}/${rec.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ fields: { Session_Token: token, Failed_Attempts: 0, Locked_Until: null } }),
     });
+    versuchStreichen(req);
     // Format wie zuvor mitarbeiter_login: status + mitarbeiterId + name
     res.status(200).json({
       status: 'success',
@@ -59,6 +60,7 @@ export default async function handler(req, res) {
       token,
     });
   } catch (e) {
+    versuchStreichen(req); // Technik, kein Fehlversuch
     sendError(res, e, 'api/ma-login');
   }
 }

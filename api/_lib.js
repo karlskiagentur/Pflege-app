@@ -3,6 +3,7 @@
 // Stil wie die bestehenden /api-Funktionen (fetch gegen Airtable REST, Env AIRTABLE_*).
 
 import { timingSafeEqual } from 'node:crypto';
+import { MINUTE, STUNDE, GRENZE, zaehler, pruefwert, neuerSchluessel, selbstAusgestellt, anschluss, schnittstelle, gebremst } from './_bremse.js';
 
 const BASE = process.env.AIRTABLE_BASE_ID || 'appI0GYyx7yq85YLH';
 const AT_TOKEN = process.env.AIRTABLE_TOKEN || process.env.AIRTABLE_API_KEY;
@@ -118,10 +119,30 @@ export function reportError(source, message, context = {}) {
       `Fehler:\n${String((message && message.stack) || message).slice(0, 1500)}\n\n` +
       `Kontext: ${JSON.stringify(context).slice(0, 1000)}`;
     console.error('[ALERT]', source, String(message).slice(0, 300));
+    const erlaubt = alarmErlaubt(`${source}|${String(message).slice(0, 200)}`);
+    if (!erlaubt) return; // steht im Log
     // Kein await: Antwort nicht verzögern.
-    sendAlert(`🚨 Wunschlos App-Fehler: ${source}`, text);
+    sendAlert(`🚨 Wunschlos App-Fehler: ${source}`, text + alarmZusatz(erlaubt));
   } catch (_) { /* Alarmierung darf nie den Request stören */ }
 }
+
+// Alarm-Mails schonen das Tageskontingent (sonst käme „Kunde nicht angetroffen“ nicht mehr im Büro an): Jede Meldung
+// geht sofort raus, dieselbe aber höchstens alle 10 Minuten, und je Funktion höchstens 20 am Tag. Alles Weitere steht
+// im Vercel-Log. von: nur bei Meldungen aus den Apps (offen für jeden) der Anschluss, höchstens 5 je Stunde.
+// Ergebnis: false = nicht mailen, true = mailen, 'letzte' = mailen und sagen, dass weitere nur noch im Log stehen.
+const alarmeGleiche = zaehler(10 * MINUTE);
+const alarmeAnschluss = zaehler(STUNDE);
+const alarmeGesamt = zaehler(24 * STUNDE);
+export function alarmErlaubt(kennung, von = '') {
+  if (alarmeGleiche.plus(kennung) > 1) return false;
+  if (von && alarmeAnschluss.plus(von) > GRENZE.alarmeJeAnschluss) return false;
+  const anzahl = alarmeGesamt.plus('');
+  if (anzahl > GRENZE.alarmeJeTag) return false;
+  return anzahl === GRENZE.alarmeJeTag ? 'letzte' : true;
+}
+export const alarmZusatz = (erlaubt) => (erlaubt === 'letzte'
+  ? `\n\nDas war die ${GRENZE.alarmeJeTag}. Alarm-Mail dieser Funktion in 24 Stunden. Weitere stehen nur noch im Vercel-Log, damit das Mail-Kontingent für den Betrieb reicht.`
+  : '');
 
 // --- Airtable ---------------------------------------------------------------
 export async function airtable(path, opts = {}) {
@@ -251,49 +272,170 @@ export function readToken(req) {
   return String(q || '');
 }
 
-// Patienten-Record anhand eines Session_Token (ohne 401-Antwort).
-// Gibt null zurück, wenn Token fehlt/ungültig oder kein Treffer.
-export async function patientByToken(token) {
-  if (!token || !TOKEN_RE.test(String(token))) return null;
-  const formula = encodeURIComponent(`{Session_Token} = '${esc(token)}'`);
-  const data = await airtable(`${TABLES.PATIENTEN}?filterByFormula=${formula}&maxRecords=1`);
-  return (data.records || [])[0] || null;
+// --- Schutzbremse (Grenzen und Begründung: api/_bremse.js) --------------------
+const unbekannteSchluessel = zaehler(10 * MINUTE); // je Schnittstelle
+const kontoAufrufe = zaehler(6 * STUNDE);          // je Konto und Schnittstelle
+const kontoPause = zaehler(10 * MINUTE);           // Sitzungen solcher Konten: so lange ohne Abfrage abweisen
+const anmeldungen = zaehler(15 * MINUTE);          // je Nummer
+const fehlversuche = zaehler(15 * MINUTE);         // je Anschluss
+const fehlversucheGesamt = zaehler(15 * MINUTE);
+const unbekannteIds = zaehler(10 * MINUTE);        // je Anschluss
+const unbekannteIdsGesamt = zaehler(10 * MINUTE);
+const bekannteAnschluesse = zaehler(STUNDE);       // Anschlüsse, von denen echte Datensatz-IDs kamen (Airtable, Büro)
+const bremseGemeldet = zaehler(6 * STUNDE);        // je Ursache
+const bremseMails = zaehler(24 * STUNDE);
+const sitzungsListen = new Map();                  // Tabelle -> { bis, liste }
+
+// Nur für Tests: alle Zähler auf null.
+export function bremseZuruecksetzen() {
+  for (const z of [alarmeGleiche, alarmeAnschluss, alarmeGesamt, unbekannteSchluessel, kontoAufrufe, kontoPause, anmeldungen,
+    fehlversuche, fehlversucheGesamt, unbekannteIds, unbekannteIdsGesamt, bekannteAnschluesse, bremseGemeldet, bremseMails]) z.leeren();
+  sitzungsListen.clear();
+}
+
+// E-Mail an den Betreiber, sobald eine Bremse greift; für dieselbe Ursache höchstens alle 6 Stunden und insgesamt nur
+// wenige am Tag (ein Angriff auf viele Nummern füllte sonst das Postfach). Im Log steht jede Ursache.
+function bremseMelden(req, ursache, was) {
+  if (bremseGemeldet.plus(ursache) > 1) return;
+  console.warn('[schutzbremse]', schnittstelle(req), was);
+  if (bremseMails.plus('') > GRENZE.bremsMailsJeTag) return;
+  sendAlert('🛡️ Wunschlos: Die Schutzbremse hat gegriffen',
+    `${was}\n\n`
+    + `Schnittstelle: /api/${schnittstelle(req)}\n`
+    + `Zeit: ${new Date().toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}\n\n`
+    + 'Weitere solche Aufrufe werden abgewiesen und kosten kein Airtable-Kontingent. Die Apps laufen für alle anderen normal weiter.\n'
+    + 'Einmalig ist nichts zu tun. Kommt diese Mail öfter, hilft in Vercel beim Projekt „pflege-app“ unter „Firewall“ der Notschalter „Attack Mode“ (so lange kommen aus Airtable keine Pushs an).');
+}
+
+// Neuer Sitzungsschlüssel für eine gelungene Anmeldung (mit Siegel, api/_bremse.js).
+export const sitzungsSchluessel = () => neuerSchluessel(AT_TOKEN);
+
+// Prüfwerte aller gültigen Sitzungen einer Tabelle. Wird nur geladen, solange die Bremse greift, und dann höchstens
+// alle 10 Minuten (nach einem Fehler: nach 10 Sekunden wieder). Sitzungen, die danach entstehen, tragen ein Siegel.
+function gueltigeSitzungen(tabelle) {
+  const alt = sitzungsListen.get(tabelle);
+  if (alt && Date.now() < alt.bis) return alt.liste;
+  const neu = { bis: Date.now() + 10 * MINUTE };
+  neu.liste = fetchAll(tabelle, `filterByFormula=${encodeURIComponent("{Session_Token} != ''")}&fields%5B%5D=Session_Token`)
+    .then((liste) => new Set(liste.map((r) => pruefwert((r.fields && r.fields.Session_Token) || ''))))
+    .catch((e) => { neu.bis = Date.now() + 10 * 1000; throw e; });
+  sitzungsListen.set(tabelle, neu);
+  return neu.liste;
+}
+
+// Vom Sitzungsschlüssel zum Datensatz – der EINE Weg für alle Schnittstellen der beiden Apps. „tabellen“ wird der
+// Reihe nach durchsucht; Ergebnis { tabelle, rec } oder null (Schlüssel fehlt, hat die falsche Form oder ist unbekannt).
+// Wirft gebremst(), also „Bitte kurz erneut versuchen“ und nie „abgemeldet“, wenn …
+//  - gerade viele erfundene Schlüssel kommen: Dann werden nur noch Schlüssel nachgeschlagen, die der Server selbst
+//    ausgestellt hat (Siegel) oder die in der Liste der gültigen Sitzungen stehen (ältere, ohne Siegel). Echte Nutzer
+//    kommen also weiter durch, erfundene Schlüssel kosten keine Abfrage mehr.
+//  - dasselbe Konto diese Schnittstelle schon hunderte Male aufgerufen hat (Dauerklicken, gestohlene Sitzung). Gezählt
+//    wird je Konto: Neu anmelden setzt den Zähler nicht zurück.
+export async function sitzung(req, token, tabellen, hoechstens = GRENZE.konto) {
+  const schluessel = String(token || '');
+  if (!TOKEN_RE.test(schluessel)) return null;
+  const wert = pruefwert(schluessel);
+  const ort = schnittstelle(req);
+  if (kontoPause.stand(`${wert} ${ort}`)) throw gebremst();
+
+  let unbekannt = false;
+  try {
+    // Zählt schon vor der Abfrage mit und wird unten wieder abgezogen: So bremst auch ein Schwall gleichzeitiger Aufrufe.
+    if (unbekannteSchluessel.plus(ort) > GRENZE.schluessel && !selbstAusgestellt(schluessel, AT_TOKEN)) {
+      const listen = await Promise.all(tabellen.map(gueltigeSitzungen));
+      if (!listen.some((liste) => liste.has(wert))) {
+        bremseMelden(req, `schluessel ${ort}`, `Innerhalb von 10 Minuten kamen mehr als ${GRENZE.schluessel} Aufrufe mit erfundenen oder abgelaufenen Sitzungsschlüsseln.`);
+        throw gebremst();
+      }
+    }
+    const formel = encodeURIComponent(`{Session_Token} = '${esc(schluessel)}'`);
+    for (const tabelle of tabellen) {
+      const data = await airtable(`${tabelle}?filterByFormula=${formel}&maxRecords=1`);
+      const rec = (data.records || [])[0];
+      if (!rec) continue;
+      if (kontoAufrufe.plus(`${rec.id} ${ort}`) > hoechstens) {
+        kontoPause.plus(`${wert} ${ort}`);
+        bremseMelden(req, `konto ${rec.id} ${ort}`, `Ein angemeldetes Konto hat dieselbe Schnittstelle innerhalb von 6 Stunden mehr als ${hoechstens}-mal aufgerufen (${tabelle === TABLES.PERSONAL ? 'Mitarbeiter' : 'Klient'}, Datensatz ${rec.id}).`);
+        throw gebremst();
+      }
+      return { tabelle, rec };
+    }
+    unbekannt = true;
+    return null;
+  } finally {
+    if (!unbekannt) unbekannteSchluessel.minus(ort);
+  }
 }
 
 // Liefert den eingeloggten Patienten-Record oder schickt 401 und gibt null zurück.
-export async function requireAuth(req, res) {
-  const token = readToken(req);
-  if (!TOKEN_RE.test(token)) {
-    res.status(401).json({ status: 'error', message: 'Nicht autorisiert' });
-    return null;
-  }
-  const formula = encodeURIComponent(`{Session_Token} = '${esc(token)}'`);
-  const data = await airtable(`${TABLES.PATIENTEN}?filterByFormula=${formula}&maxRecords=1`);
-  const rec = (data.records || [])[0];
-  if (!rec) {
-    res.status(401).json({ status: 'error', message: 'Nicht autorisiert' });
-    return null;
-  }
-  return rec;
+export async function requireAuth(req, res, hoechstens) {
+  const treffer = await sitzung(req, readToken(req), [TABLES.PATIENTEN], hoechstens);
+  if (treffer) return treffer.rec;
+  res.status(401).json({ status: 'error', message: 'Nicht autorisiert' });
+  return null;
 }
 
 // Liefert den eingeloggten Mitarbeiter-Record (Personal) oder schickt 401.
-export async function requireMitarbeiter(req, res) {
-  const token = readToken(req);
-  if (!TOKEN_RE.test(token)) {
-    res.status(401).json({ status: 'error', message: 'Nicht autorisiert' });
-    return null;
-  }
-  const formula = encodeURIComponent(`{Session_Token} = '${esc(token)}'`);
-  const data = await airtable(`${TABLES.PERSONAL}?filterByFormula=${formula}&maxRecords=1`);
-  const rec = (data.records || [])[0];
+export async function requireMitarbeiter(req, res, hoechstens) {
+  const treffer = await sitzung(req, readToken(req), [TABLES.PERSONAL], hoechstens);
   // Ausgeschiedene/deaktivierte Mitarbeiter verlieren SOFORT jeden Zugriff - auch mit
   // noch gültigem Session-Token (Zugangskontrolle/TOM). Leere Checkbox = Feld fehlt.
-  if (!rec || !(rec.fields && rec.fields.Aktiv)) {
-    res.status(401).json({ status: 'error', message: 'Nicht autorisiert' });
-    return null;
+  if (treffer && treffer.rec.fields && treffer.rec.fields.Aktiv) return treffer.rec;
+  res.status(401).json({ status: 'error', message: 'Nicht autorisiert' });
+  return null;
+}
+
+// Anmeldung: Jeder Versuch zählt zunächst als Fehlversuch; gelingt er (oder hakt nur die Technik), streicht ihn
+// versuchStreichen wieder. false = Bremse, die Antwort ist dann schon gesendet.
+//  - eine Nummer (auch gelungene Anmeldungen: dauerndes Einloggen) oder ein Anschluss (Fehlversuche): „gesperrt“,
+//    die App sagt dann „für 15 Minuten gesperrt“ (src/anmeldung.ts)
+//  - insgesamt (Angriff von vielen Anschlüssen): „klappt gerade nicht, bitte in einer Minute noch einmal“
+// Wer angemeldet ist, merkt von alldem nichts. Die Sperre je Konto (5 Fehlversuche) bleibt daneben bestehen.
+export function anmeldungErlaubt(req, res, nummer) {
+  const von = anschluss(req);
+  const ort = schnittstelle(req);
+  const sperren = (ursache, was) => {
+    bremseMelden(req, `${ursache} ${ort}`, `${was} Weitere werden für den Rest dieser 15 Minuten abgewiesen.`);
+    res.status(429).json({ status: 'error', message: 'Anmeldung vorübergehend gesperrt' });
+    return false;
+  };
+  if (von && fehlversuche.stand(von) >= GRENZE.anmeldung) {
+    return sperren('anmeldung', `Von einem Internetanschluss kamen innerhalb von 15 Minuten ${GRENZE.anmeldung} vergebliche Anmeldeversuche.`);
   }
-  return rec;
+  if (fehlversucheGesamt.stand(ort) >= GRENZE.anmeldungGesamt) {
+    bremseMelden(req, `anmeldung gesamt ${ort}`, `Von vielen Internetanschlüssen zusammen kamen innerhalb von 15 Minuten ${GRENZE.anmeldungGesamt} vergebliche Anmeldeversuche. Neue Anmeldungen sind für den Rest dieser 15 Minuten nicht möglich; wer angemeldet ist, merkt nichts.`);
+    res.status(503).json({ status: 'error', message: 'Bitte kurz erneut versuchen' });
+    return false;
+  }
+  if (anmeldungen.plus(`${nummer} ${ort}`) > GRENZE.anmeldungNummer) {
+    return sperren(`nummer ${nummer}`, `Mit der Nummer ${nummer} kamen innerhalb von 15 Minuten ${GRENZE.anmeldungNummer} Anmeldeversuche. Vielleicht braucht jemand Hilfe mit seiner PIN.`);
+  }
+  if (von) fehlversuche.plus(von);
+  fehlversucheGesamt.plus(ort);
+  return true;
+}
+export function versuchStreichen(req) {
+  fehlversuche.minus(anschluss(req));
+  fehlversucheGesamt.minus(schnittstelle(req));
+}
+
+// Aufrufe ohne Anmeldung, die nur eine Datensatz-ID mitbringen (Auslöser der Pushs aus Airtable, Dienstplan-Druck):
+// Wer reihenweise unbekannte IDs schickt, wird abgewiesen. Jede echte ID hebt eine unbekannte wieder auf, und
+// Anschlüsse, von denen gerade echte IDs kamen, bleiben auch bei einem breiten Angriff frei – Airtable und das Büro
+// trifft es also nicht.
+export function datensatzErlaubt(req) {
+  const von = anschluss(req);
+  const ort = schnittstelle(req);
+  if (unbekannteIds.stand(von) < GRENZE.datensatz
+    && (unbekannteIdsGesamt.stand(ort) < GRENZE.datensatzGesamt || bekannteAnschluesse.stand(von) > 0)) return true;
+  bremseMelden(req, `datensatz ${ort}`, `Innerhalb von 10 Minuten kamen reihenweise Aufrufe mit Datensatz-IDs, die es nicht gibt.`);
+  return false;
+}
+export function datensatzErgebnis(req, gibtEs) {
+  const von = anschluss(req);
+  if (gibtEs) { unbekannteIds.minus(von); bekannteAnschluesse.plus(von); return; }
+  unbekannteIds.plus(von);
+  unbekannteIdsGesamt.plus(schnittstelle(req));
 }
 
 // --- Druck-Links des Dienstplans ----------------------------------------------

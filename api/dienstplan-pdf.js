@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { airtable, fetchAllOptional, reportError, TABLES } from './_lib.js';
+import { airtable, fetchAllOptional, reportError, datensatzErlaubt, datensatzErgebnis, TABLES } from './_lib.js';
 import {
   PERSONAL_FELDER as PF, BESUCHE_PFLICHTFELDER, BESUCHE_FELDER_OPTIONAL, wochenBereich, wocheZuDatum, datumGueltig,
   dienstplanFormel, wochenplan, erstelleDienstplanPdf, dateiname,
@@ -71,6 +71,12 @@ export default async function handler(req, res) {
     hinweisSeite(res, 400, 'Link ungültig', 'Bitte den Dienstplan über die Schaltfläche „Dienstplan drucken“ im Airtable-Interface öffnen.');
     return;
   }
+  // Schutzbremse (api/_bremse.js): reihenweise geratene IDs oder Schlüssel abweisen, ohne Airtable zu fragen
+  if (!datensatzErlaubt(req)) {
+    hinweisSeite(res, 503, 'Bitte kurz warten', 'Von diesem Anschluss kamen gerade zu viele ungültige Aufrufe. Bitte in zehn Minuten noch einmal klicken.');
+    return;
+  }
+  const abweisen = (status, titel, text) => { datensatzErgebnis(req, false); hinweisSeite(res, status, titel, text); };
 
   try {
     // 1) Mitarbeiter: nur Name, Aktiv, Schlüssel (Feld-IDs -> umbenennungsfest)
@@ -79,12 +85,12 @@ export default async function handler(req, res) {
     const daten = await airtable(`${TABLES.PERSONAL}?filterByFormula=${formel}&${felder}&returnFieldsByFieldId=true&maxRecords=1`);
     const rec = (daten.records || [])[0];
     if (!rec) {
-      hinweisSeite(res, 404, 'Link ungültig', 'Diesen Mitarbeiter gibt es nicht (mehr). Bitte die Airtable-Seite neu laden.');
+      abweisen(404, 'Link ungültig', 'Diesen Mitarbeiter gibt es nicht (mehr). Bitte die Airtable-Seite neu laden.');
       return;
     }
     const f = rec.fields || {};
     if (!f[PF.AKTIV]) {
-      hinweisSeite(res, 403, 'Mitarbeiter nicht aktiv', 'Für deaktivierte Mitarbeiter wird kein Dienstplan erstellt.');
+      abweisen(403, 'Mitarbeiter nicht aktiv', 'Für deaktivierte Mitarbeiter wird kein Dienstplan erstellt.');
       return;
     }
 
@@ -92,7 +98,7 @@ export default async function handler(req, res) {
     const gespeichert = String(f[PF.SCHLUESSEL] || '').trim();
     if (!gespeichert) {
       if (schluessel) { // fremder Schlüssel für einen Mitarbeiter ohne Schlüssel: nie übernehmen
-        hinweisSeite(res, 403, 'Link nicht mehr gültig', 'Bitte die Airtable-Seite neu laden und noch einmal auf „Dienstplan drucken“ klicken.');
+        abweisen(403, 'Link nicht mehr gültig', 'Bitte die Airtable-Seite neu laden und noch einmal auf „Dienstplan drucken“ klicken.');
         return;
       }
       await airtable(`${TABLES.PERSONAL}/${rec.id}`, {
@@ -103,9 +109,11 @@ export default async function handler(req, res) {
       return;
     }
     if (!schluessel || !gleich(schluessel, gespeichert)) {
-      hinweisSeite(res, 403, 'Link nicht mehr gültig', 'Bitte die Airtable-Seite neu laden und noch einmal auf „Dienstplan drucken“ klicken.');
+      abweisen(403, 'Link nicht mehr gültig', 'Bitte die Airtable-Seite neu laden und noch einmal auf „Dienstplan drucken“ klicken.');
       return;
     }
+
+    datensatzErgebnis(req, true);
 
     // 3) Woche und Einsätze genau zum Zeitpunkt des Klicks (nichts zwischengespeichert)
     const jetzt = Date.now();

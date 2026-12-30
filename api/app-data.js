@@ -1,4 +1,4 @@
-import { airtable, fetchAll, sendError, reportError, esc, readToken, handledPreflight, ohneDruckLinks, TABLES } from './_lib.js';
+import { airtable, fetchAll, sendError, reportError, esc, readToken, sitzung, handledPreflight, ohneDruckLinks, TABLES } from './_lib.js';
 import { mitteilungenFuer } from './_mitteilungen.js';
 import { ohneLohnFelder } from './_abrechnung.js';
 import { fuerKlientSichtbar, heuteBerlin } from './_freigabe.js';
@@ -84,15 +84,10 @@ export default async function handler(req, res) {
   // Token bevorzugt aus Authorization-Header, sonst Query (Alt-Kompatibilität).
   const token = readToken(req);
   try {
-    // Token ist base64url; alles andere gilt als ungültig (verhindert Formel-Injection).
     // WICHTIG: 200 + status:"unauthorized" - nur so loggt die App sauber aus.
-    if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) {
-      res.status(200).json({ status: 'unauthorized' }); return;
-    }
-    const byToken = encodeURIComponent(`{Session_Token} = '${esc(token)}'`);
-    const pdata = await airtable(`${TABLES.PATIENTEN}?filterByFormula=${byToken}&maxRecords=1`);
-    const patient = (pdata.records || [])[0];
-    if (!patient) { res.status(200).json({ status: 'unauthorized' }); return; }
+    const treffer = await sitzung(req, token, [TABLES.PATIENTEN]);
+    if (!treffer) { res.status(200).json({ status: 'unauthorized' }); return; }
+    const patient = treffer.rec;
 
     // "Zuletzt aktiv" pflegen (gedrosselt): so sieht der Pflegedienst, ob/wann der
     // Klient die App nutzt. Nur schreiben, wenn > 10 Min her (spart Schreibzugriffe).

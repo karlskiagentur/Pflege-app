@@ -1,4 +1,4 @@
-import { airtable, esc, readToken, handledPreflight, reportError, requireMitarbeiter, TABLES } from './_lib.js';
+import { airtable, readToken, sitzung, handledPreflight, reportError, requireMitarbeiter, TABLES } from './_lib.js';
 import { LOHN, lohnZustand } from './_lohn.js';
 
 // Nur echte Airtable-Anhang-Domains sind als Download-Ziel erlaubt.
@@ -17,17 +17,6 @@ function hostErlaubt(u) {
   } catch {
     return false;
   }
-}
-
-// Gültige Session (Patient ODER Mitarbeiter)? Rechnungen laden Patienten über die URL.
-async function hatGueltigeSession(token) {
-  if (!/^[A-Za-z0-9_-]{20,}$/.test(String(token || ''))) return false;
-  const f = encodeURIComponent(`{Session_Token} = '${esc(token)}'`);
-  for (const table of [TABLES.PATIENTEN, TABLES.PERSONAL]) {
-    const data = await airtable(`${table}?filterByFormula=${f}&maxRecords=1`);
-    if ((data.records || [])[0]) return true;
-  }
-  return false;
 }
 
 // Dateinamen entschärfen (Header-Injection / Steuerzeichen vermeiden); Umlaute umschreiben.
@@ -90,11 +79,13 @@ export default async function handler(req, res) {
     const token = readToken(req);
     if (!url) { res.status(400).send('Keine Datei-URL angegeben'); return; }
     if (!hostErlaubt(url)) { res.status(400).send('Ziel nicht erlaubt'); return; }
-    if (!(await hatGueltigeSession(token))) {
+    // Gültige Session (Patient ODER Mitarbeiter)? Rechnungen laden Patienten über die URL.
+    if (!(await sitzung(req, token, [TABLES.PATIENTEN, TABLES.PERSONAL]))) {
       res.status(401).send('Nicht autorisiert'); return;
     }
     await dateiSenden(res, url, name || 'Datei.pdf', 'application/pdf', false);
   } catch (e) {
+    if (e && e.status === 429) { res.status(503).send('Bitte kurz erneut versuchen'); return; } // Airtable ausgelastet oder Schutzbremse
     console.error('[api/lohn-download]', String((e && e.message) || e));
     reportError('api/lohn-download', (e && e.message) || e, {});
     res.status(500).send('Download fehlgeschlagen');

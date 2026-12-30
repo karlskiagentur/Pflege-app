@@ -1,5 +1,5 @@
 import webpush from 'web-push';
-import { airtable, fetchAll, sendInfoCopy, reportError, TABLES } from './_lib.js';
+import { airtable, fetchAll, sendInfoCopy, reportError, datensatzErlaubt, datensatzErgebnis, TABLES } from './_lib.js';
 import { lohnUploadPush } from './_lohn.js';
 import { terminantwortSenden, anfragenNachfuehren } from './_terminantwort.js';
 import { pushNutzlast, einsatzZeitText, einsatzBei, mitarbeiterEinsatzText } from './_push.js';
@@ -166,18 +166,29 @@ export default async function handler(req, res) {
   if (!/^rec[A-Za-z0-9]{14}$/.test(String(recordId))) {
     res.status(200).json({ status: 'skipped', grund: 'Ungültige ID' }); return;
   }
+  // Schutzbremse (api/_bremse.js): Wer reihenweise IDs rät, wird abgewiesen – Airtable selbst schickt nur echte.
+  if (!datensatzErlaubt(req)) { res.status(429).json({ status: 'error', message: 'Zu viele unbekannte Datensätze' }); return; }
+  const ereignisLaden = async (tabelle) => {
+    const rec = await loadRec(tabelle, recordId);
+    datensatzErgebnis(req, !!rec);
+    return rec;
+  };
+  const antworten = (ergebnis) => {
+    datensatzErgebnis(req, !/nicht gefunden$/.test(String(ergebnis.grund || '')));
+    res.status(200).json(ergebnis);
+  };
 
   try {
     // Lohnabrechnung hochgeladen -> Push an den Mitarbeiter (eigene Regeln in api/_lohn.js:
     // nur einmal je Eintrag, nur frische Uploads, nur an den zugeordneten Mitarbeiter).
     if (type === 'lohnabrechnung') {
-      res.status(200).json(await lohnUploadPush(recordId, Date.now()));
+      antworten(await lohnUploadPush(recordId, Date.now()));
       return;
     }
 
     // Antwort des Büros auf eine Terminanfrage (Spalte „Antwort an Klient“): eigene Regeln in api/_terminantwort.js.
     if (type === 'terminantwort') {
-      res.status(200).json(await terminantwortSenden(recordId));
+      antworten(await terminantwortSenden(recordId));
       return;
     }
 
@@ -188,7 +199,7 @@ export default async function handler(req, res) {
     let leerGrund = 'Kein Push-Abo (als Gesendet markiert)';
 
     if (type === 'besuch') {
-      const rec = await loadRec(TABLES.BESUCHE, recordId);
+      const rec = await ereignisLaden(TABLES.BESUCHE);
       if (!rec) { res.status(200).json({ status: 'skipped', grund: 'Besuch nicht gefunden' }); return; }
       const f = rec.fields || {};
       // Bestaetigungs-Gate: Push nur, wenn der Mitarbeiter im Interface aktiv freigegeben hat.
@@ -278,7 +289,7 @@ export default async function handler(req, res) {
     } else if (type === 'absage') {
       // Termin auf "Abgesagt" -> Push an die Mitarbeiter des Einsatzes (Automation
       // "Push an Pfleger bei Stornierung"). Sperre: höchstens ein Push je Einsatz in 10 Minuten.
-      const rec = await loadRec(TABLES.BESUCHE, recordId);
+      const rec = await ereignisLaden(TABLES.BESUCHE);
       if (!rec) { res.status(200).json({ status: 'skipped', grund: 'Besuch nicht gefunden' }); return; }
       const f = rec.fields || {};
       if (txt(f.Status) !== 'Abgesagt') { res.status(200).json({ status: 'skipped', grund: 'Termin nicht abgesagt' }); return; }
@@ -315,7 +326,7 @@ export default async function handler(req, res) {
       leerGrund = 'Kein Push-Abo';
 
     } else if (type === 'dokument') {
-      const rec = await loadRec(TABLES.DOKUMENTE, recordId);
+      const rec = await ereignisLaden(TABLES.DOKUMENTE);
       if (!rec) { res.status(200).json({ status: 'skipped', grund: 'Dokument nicht gefunden' }); return; }
       const f = rec.fields || {};
       // Bestaetigungs-Gate: Push nur, wenn der Mitarbeiter im Interface aktiv freigegeben hat.
@@ -335,7 +346,7 @@ export default async function handler(req, res) {
       // Mitarbeiter dieses Termins einen Push (Klient, Termin, Datum, Uhrzeit); in seiner App
       // ist der Termin als „Änderungswunsch“ markiert. Neue Terminwünsche haben noch keinen
       // Mitarbeiter -> nur E-Mail. Doppel-Schutz: Buero_benachrichtigt (vor dem Versand gesetzt).
-      const rec = await loadRec(TABLES.TERMINANFRAGEN, recordId);
+      const rec = await ereignisLaden(TABLES.TERMINANFRAGEN);
       if (!rec) { res.status(200).json({ status: 'skipped', grund: 'Anfrage nicht gefunden' }); return; }
       const f = rec.fields || {};
       if (f.Buero_benachrichtigt) { res.status(200).json({ status: 'skipped', grund: 'Bereits benachrichtigt' }); return; }
@@ -360,7 +371,7 @@ export default async function handler(req, res) {
       leerGrund = 'Kein Push-Abo beim Mitarbeiter des Termins (E-Mail ans Büro läuft)';
 
     } else if (type === 'mitteilung') {
-      const rec = await loadRec(MITTEILUNGEN, recordId);
+      const rec = await ereignisLaden(MITTEILUNGEN);
       if (!rec) { res.status(200).json({ status: 'skipped', grund: 'Mitteilung nicht gefunden' }); return; }
       const f = rec.fields || {};
       // Nur auf "Senden" (bewusste Freigabe im Büro); danach steht sie auf "Gesendet" -
