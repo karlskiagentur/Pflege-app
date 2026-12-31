@@ -1,4 +1,5 @@
 import { airtable, sendError, reportError, requireMitarbeiter, handledPreflight } from './_lib.js';
+import { GRENZE } from './_bremse.js';
 import { tageImZeitraum, MAX_TAGE } from './_feiertage.js';
 
 const URLAUB = 'tbltiTbieKAxp4pSQ'; // Tabelle "Mitarbeiter_Urlaub" (ID statt Name)
@@ -23,7 +24,7 @@ export default async function handler(req, res) {
     res.status(405).json({ status: 'error', message: 'Nur POST' }); return;
   }
   try {
-    const ma = await requireMitarbeiter(req, res);
+    const ma = await requireMitarbeiter(req, res, GRENZE.anlegen);
     if (!ma) return;
     // Name + ID serverseitig aus dem geprüften Record ableiten (nicht aus dem Body).
     const mitarbeiterId = ma.id;

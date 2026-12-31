@@ -1,5 +1,5 @@
 import { PDFDocument } from 'pdf-lib';
-import { airtable, ownOr403, reportError, TABLES } from './_lib.js';
+import { airtable, sitzung, ownOr403, reportError, TABLES } from './_lib.js';
 
 const BASE = process.env.AIRTABLE_BASE_ID || 'appI0GYyx7yq85YLH';
 const AT_KEY = process.env.AIRTABLE_TOKEN || process.env.AIRTABLE_API_KEY;
@@ -42,13 +42,6 @@ function fitInBox(png, box, pad = 3) {
 
 const toPng = (dataUrl) => Buffer.from(String(dataUrl).replace(/^data:image\/png;base64,/, ''), 'base64');
 
-async function patientByToken(token) {
-  if (!token || !/^[A-Za-z0-9_-]{20,}$/.test(String(token))) return null;
-  const f = encodeURIComponent(`{Session_Token} = '${token}'`);
-  const data = await airtable(`${TABLES.PATIENTEN}?filterByFormula=${f}&maxRecords=1`);
-  return (data.records || [])[0] || null;
-}
-
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') { res.status(200).end(); return; }
   if (req.method !== 'POST') { res.status(405).send('Nur POST'); return; }
@@ -59,8 +52,9 @@ export default async function handler(req, res) {
     }
 
     // 1) Token -> Patient
-    const patient = await patientByToken(token);
-    if (!patient) { res.status(401).send('Nicht autorisiert'); return; }
+    const treffer = await sitzung(req, token, [TABLES.PATIENTEN]);
+    if (!treffer) { res.status(401).send('Nicht autorisiert'); return; }
+    const patient = treffer.rec;
 
     // 2) Original-Dokument: Format prüfen UND Eigentum verifizieren (IDOR-Schutz).
     //    Ein Patient darf nur eigene Dokumente signieren.
@@ -179,6 +173,7 @@ export default async function handler(req, res) {
 
     res.status(200).json({ status: 'ok' });
   } catch (e) {
+    if (e && e.status === 429) { res.status(503).send('Bitte kurz erneut versuchen'); return; } // Airtable ausgelastet oder Schutzbremse
     console.error('sign-document Fehler:', e);
     reportError('api/sign-document', (e && e.message) || e, {});
     res.status(500).send('Signatur fehlgeschlagen. Bitte später erneut versuchen.');

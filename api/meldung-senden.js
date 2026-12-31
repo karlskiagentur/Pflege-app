@@ -1,4 +1,5 @@
 import { airtable, sendError, sendProblem, requireMitarbeiter, esc, handledPreflight, TABLES } from './_lib.js';
+import { GRENZE } from './_bremse.js';
 
 const MELDUNGEN = 'tblnl3Zc4L1OLTNkH'; // Tabelle "Meldungen" (ID statt Name)
 // Auswahl „Typ“ in Airtable. Ein unbekannter Wert würde abgelehnt (422 -> „Interner Fehler“ + Alarm) - dann gilt
@@ -13,7 +14,7 @@ export default async function handler(req, res) {
   }
   try {
     // Auth: nur eingeloggte Mitarbeiter dürfen Meldungen anlegen.
-    const ma = await requireMitarbeiter(req, res);
+    const ma = await requireMitarbeiter(req, res, GRENZE.anlegen);
     if (!ma) return;
     const mitarbeiterName = (ma.fields && ma.fields.Name) || '';
 

@@ -1,5 +1,4 @@
-import crypto from 'crypto';
-import { airtable, esc, sendError, handledPreflight, TABLES } from './_lib.js';
+import { airtable, esc, sendError, handledPreflight, anmeldungErlaubt, versuchStreichen, sitzungsSchluessel, TABLES } from './_lib.js';
 
 const LOCK_AFTER = 5;
 
@@ -24,6 +23,8 @@ export default async function handler(req, res) {
   if (!/^[A-Z0-9]{1,20}$/.test(kundenNr) || !/^\d+$/.test(String(code || ''))) {
     res.status(401).json({ status: 'error', message: 'Login fehlgeschlagen' }); return;
   }
+  // Schutzbremse gegen dauerndes Einloggen (api/_bremse.js); „L7“, „7“ und „L00007“ sind dieselbe Nummer
+  if (!anmeldungErlaubt(req, res, kundenNrKandidaten(kundenNr)[0] || kundenNr)) return;
   try {
     // Query per Kunden-Nr. Das seniorentaugliche Zahlenfeld in der App kann kein "L"
     // tippen -> reine Ziffern zusätzlich auf die Kunden-Nr-Form "L#####" abbilden.
@@ -53,13 +54,15 @@ export default async function handler(req, res) {
     }
 
     // Erfolg: Token rotieren, Sperrzähler zurücksetzen
-    const token = crypto.randomBytes(30).toString('base64url');
+    const token = sitzungsSchluessel();
     await airtable(`${TABLES.PATIENTEN}/${rec.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ fields: { Session_Token: token, Failed_Attempts: 0, Locked_Until: null } }),
     });
+    versuchStreichen(req);
     res.status(200).json({ status: 'success', token, patientId: rec.id });
   } catch (e) {
+    versuchStreichen(req); // Technik, kein Fehlversuch
     sendError(res, e, 'api/patient-login');
   }
 }

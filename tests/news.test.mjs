@@ -1108,7 +1108,7 @@ test('Vercel-Preview: dort stehen auch Entwürfe (im Titel gekennzeichnet) – i
   }
 });
 
-test('Fehlermeldungen der App: „news-video“ ist gedrosselt (eine Mail je Stunde und Instanz) – alle anderen Quellen wie bisher', async () => {
+test('Fehlermeldungen der App: „news-video“ ist gedrosselt (eine Mail je Stunde und Instanz) – alle anderen Quellen melden jeden Fehler sofort', async () => {
   assert.deepEqual(GEDROSSELT_MS, { 'frontend/news-video': 60 * 60 * 1000 });
   assert.throws(() => { GEDROSSELT_MS['frontend/fetchData'] = 1; }, TypeError);
   meldungMerkerZuruecksetzen();
@@ -1128,9 +1128,9 @@ test('Fehlermeldungen der App: „news-video“ ist gedrosselt (eine Mail je Stu
   const mails = [];
   console.warn = (...a) => { if (String(a[0]).startsWith('[alert]')) mails.push(String(a[1])); };
   try {
-    const senden = async (source) => {
+    const senden = async (source, message = 'News-Video lässt sich nicht abspielen (Fehler 4)') => {
       const res = antwortObjekt();
-      await meldeFehler({ method: 'POST', headers: {}, body: { source, message: 'News-Video lässt sich nicht abspielen (Fehler 4)', context: { video: 'attFilmApp0000001' } }, query: {} }, res);
+      await meldeFehler({ method: 'POST', headers: {}, body: { source, message, context: { video: 'attFilmApp0000001' } }, query: {} }, res);
       await kurzWarten(5);
       return res;
     };
@@ -1141,8 +1141,9 @@ test('Fehlermeldungen der App: „news-video“ ist gedrosselt (eine Mail je Stu
     }
     assert.equal(mails.length, 1, 'eine Mail für drei Meldungen');
     assert.match(mails[0], /Frontend-Fehler: frontend\/news-video/);
-    for (let i = 0; i < 3; i++) await senden('frontend/fetchData');
-    assert.equal(mails.length, 4, 'andere Quellen: jede Meldung eine Mail');
+    // andere Quellen: jeder Fehler sofort eine Mail; exakt derselbe kurz danach nicht noch einmal (tests/schutzbremse.test.mjs)
+    for (let i = 0; i < 3; i++) await senden('frontend/fetchData', `Fehler ${i}`);
+    assert.equal(mails.length, 4, 'andere Quellen: jeder Fehler eine Mail');
   } finally {
     console.warn = echt;
     meldungMerkerZuruecksetzen();

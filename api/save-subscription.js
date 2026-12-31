@@ -1,4 +1,4 @@
-import { airtable, sendError, esc, handledPreflight, TABLES } from './_lib.js';
+import { sendError, sitzung, handledPreflight, TABLES } from './_lib.js';
 import { aboEndpoint, aboSpeichern, endpointGueltig, geraetAbmelden } from './_abo.js';
 
 // Speichert das Push-Abo am richtigen Datensatz - anhand des Session_Token.
@@ -28,17 +28,10 @@ export default async function handler(req, res) {
   }
 
   try {
-    const formula = encodeURIComponent(`{Session_Token} = '${esc(token)}'`);
-
-    // 1) Klient? 2) Sonst Mitarbeiter?
-    let table = TABLES.PATIENTEN;
-    let rec = ((await airtable(`${table}?filterByFormula=${formula}&maxRecords=1`)).records || [])[0];
-    if (!rec) {
-      table = TABLES.PERSONAL;
-      rec = ((await airtable(`${table}?filterByFormula=${formula}&maxRecords=1`)).records || [])[0];
-    }
-    // 3) Nichts gefunden
-    if (!rec) { res.status(401).json({ status: 'error', message: 'Nicht autorisiert' }); return; }
+    // 1) Klient? 2) Sonst Mitarbeiter? 3) Nichts gefunden
+    const treffer = await sitzung(req, token, [TABLES.PATIENTEN, TABLES.PERSONAL]);
+    if (!treffer) { res.status(401).json({ status: 'error', message: 'Nicht autorisiert' }); return; }
+    const { tabelle: table, rec } = treffer;
 
     if (abmeldung) {
       const entfernt = await geraetAbmelden(geraet, table, rec);

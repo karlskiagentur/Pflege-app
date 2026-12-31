@@ -1,4 +1,5 @@
-import { cors, sendAlert } from './_lib.js';
+import { cors, sendAlert, alarmErlaubt, alarmZusatz } from './_lib.js';
+import { anschluss } from './_bremse.js';
 
 // Gedrosselte Quellen: höchstens eine Mail je Abstand und Funktionsinstanz. Für Fehler, die auf vielen Geräten zur
 // selben Zeit auftreten können (ein News-Video, das sich nicht abspielen lässt) – ein einziger Fehler füllte sonst
@@ -26,11 +27,18 @@ export default async function handler(req, res) {
   const { source, message, context } = req.body || {};
   // Gedrosselte Quelle, deren Mail gerade erst rausging: annehmen, aber nicht noch einmal mailen.
   if (!meldungErlaubt(String(source || ''))) { res.status(200).json({ status: 'ok' }); return; }
+  // Die Adresse ist offen: Ohne Grenze ließe sich das Mail-Kontingent von außen leeren (Schutzbremse, api/_bremse.js).
+  // Was nicht mehr gemailt wird, steht im Vercel-Log.
+  const erlaubt = alarmErlaubt(`${String(source || '')}|${String(message || '').slice(0, 200)}`, anschluss(req));
+  if (!erlaubt) {
+    console.error('[ALERT nur im Log]', String(source || 'frontend').slice(0, 200), String(message || '').slice(0, 300));
+    res.status(200).json({ status: 'ok' }); return;
+  }
   const text =
     `Quelle: ${String(source || 'frontend').slice(0, 200)}\n` +
     `Zeit: ${new Date().toISOString()}\n\n` +
     `Fehler:\n${String(message || '').slice(0, 1500)}\n\n` +
-    `Kontext: ${JSON.stringify(context || {}).slice(0, 1000)}`;
+    `Kontext: ${JSON.stringify(context || {}).slice(0, 1000)}` + alarmZusatz(erlaubt);
 
   // Nicht auf den Mailversand warten – Client soll nicht hängen.
   sendAlert(`🚨 Wunschlos Frontend-Fehler: ${String(source || 'frontend').slice(0, 80)}`, text);
